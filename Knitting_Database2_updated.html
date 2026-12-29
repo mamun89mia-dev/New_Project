@@ -80,7 +80,7 @@ const RN={
   /* Other mappings */
   "Finisfed/Dia": "Finished/Dia"
 };
-let data=[],page=0,db,calc=[];
+let data=[],page=0,db,calc=[],sheetResults=[],currentSheetIdx=0;
 const idb=()=>new Promise((ok,no)=>{const r=indexedDB.open('mnKnitDB',1);r.onupgradeneeded=()=>r.result.createObjectStore('r',{keyPath:'id',autoIncrement:true});r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});
 const tx=fn=>new Promise((ok,no)=>{const t=db.transaction('r','readwrite'),out=fn(t.objectStore('r'));t.oncomplete=()=>ok(out);t.onerror=t.onabort=()=>no(t.error)});
 const load=()=>new Promise(ok=>{db.transaction('r').objectStore('r').getAll().onsuccess=e=>{data=e.target.result;for(const r of data)for(const [a,b] of Object.entries(RN))if(a in r){r[b]=b in r?String((+r[b]||0)+(+r[a]||0)):r[a];delete r[a]}data.forEach(club);recalc();ok()}});
@@ -280,25 +280,18 @@ async function read(f){const t0=performance.now();msg('Reading '+f.name+'...');l
  else{const r=await parse(await f.arrayBuffer());
   if(r.sheets&&r.sheets.length>0){
    msg(`Found ${r.sheets.length} sheet(s). Reading all...`);
-   const results=[];
+   sheetResults=[];
    for(const sh of r.sheets){
     msg(`Reading sheet: ${sh.sheet}...`);
     const x=grids(sh.g);
-    if(x&&x.body&&x.body.length){results.push({...x,sheetName:sh.sheet})}
-    else if(sh.g&&sh.g.length>0){const aiResult=await ai(null,sh.g.map(l=>l.join(',')).join('\n'));if(aiResult.head&&aiResult.body.length)results.push({...aiResult,sheetName:sh.sheet})}
+    if(x&&x.body&&x.body.length){sheetResults.push({...x,sheetName:sh.sheet})}
+    else if(sh.g&&sh.g.length>0){const aiResult=await ai(null,sh.g.map(l=>l.join(',')).join('\n'));if(aiResult.head&&aiResult.body.length)sheetResults.push({...aiResult,sheetName:sh.sheet})}
    }
-   if(results.length===0)throw Error('No data found in any sheet');
-   if(results.length===1){out=[results[0]];f={name:`${f.name} (sheet: ${results[0].sheetName})`}}
-   else{
-    /* Multiple sheets with data: combine with sheet name in remarks */
-    const headSet=new Set();results.forEach(r2=>r2.head.forEach(h=>headSet.add(h)));
-    const head=[...headSet];const body=[];
-    results.forEach(r2=>{r2.body.forEach(row=>{const newRow=head.map(h=>{const i=r2.head.indexOf(h);return i>=0?row[i]:''});if(r2.sheetName)newRow.push(`Sheet: ${r2.sheetName}`);body.push(newRow)})});
-    head.push('Source Sheet');
-    out=[{head,body,meta:{},check:null}];
-    f={name:`${f.name} (${results.length} sheets with data)`}
-   }
-  }else{out=[await ai(null,'')]}
+   if(sheetResults.length===0)throw Error('No data found in any sheet');
+   currentSheetIdx=0;
+   out=[sheetResults[0]];
+   f={name:f.name}
+  }else{out=[await ai(null,'')];sheetResults=[]}
  }
  preview(out[0],f.name);$('msg').textContent+=` Read in ${((performance.now()-t0)/1000).toFixed(1)} s.`}
 /* Yarn Count: Excel turns a typed 30/1 into a date; it may also sit inside a description */
@@ -315,13 +308,17 @@ function route(o,r,head){yarnCount(o,r,head);const get=re=>{const i=head.findInd
   if(side&&(t===FR||t===DL))o['Received Or Delivery Category']??=side;if(t===RF||t===SP){const note=h+': '+v;if(!String(o.Remarks||'').includes(note))o.Remarks=[o.Remarks,note].filter(Boolean).join(' | ')}});
  if(!bill)return;o['Received Or Delivery Category']??=bill;o.Type='Fabrics Delivery';
  if(/yarn.*return/i.test(bill)){move(DL,SP);o.Type='Yarn Delivery (Outside)'}else if(/process.*loss/i.test(bill))move(DL,'Process Loss')}
-function preview({head,body,meta={},check},name){const hasOQ=head.some(h=>!isGrey(h)&&map(h)===OQ);/* includes Grey Yarn Qnty *//* a real Order Qty column wins */msg(`${name}: ${body.length} lines. Check the column mapping and the type, then Save.`);
- $('view').innerHTML=`<div class="bar">Post as <b>${esc($('type').value)}</b> <button id="save">Save to database</button><button id="cancel">Cancel</button></div><table><tr><th>Actions</th>`+head.map(h=>`<th>${esc(h)}<br><select><option value="">(skip)</option>${['Type','QTY',...COLS].map(c=>`<option${!(hasOQ&&isGrey(h))&&(map(h)===c||h===c)?' selected':''}>${esc(c)}</option>`).join('')}</select></th>`).join('')+'</tr>'+body.slice(0,50).map((r,ri)=>'<tr><td><button data-pv-e="'+ri+'" title="Edit">✎</button> <button data-pv-d="'+ri+'" title="Delete">✕</button></td>'+head.map((_,i)=>`<td>${esc(r[i] instanceof Date?iso(r[i]):r[i])}</td>`).join('')+'</tr>').join('')+'</table>';
+function preview({head,body,meta={},check},name){const hasOQ=head.some(h=>!isGrey(h)&&map(h)===OQ);/* includes Grey Yarn Qnty *//* a real Order Qty column wins */
+ const sheetDropdown=sheetResults.length>1?`<select id="sheetSel" style="margin-left:10px">${sheetResults.map((s,i)=>`<option value="${i}" ${i===currentSheetIdx?'selected':''}>${esc(s.sheetName)} (${s.body.length} rows)</option>`).join('')}</select>`:'';
+ msg(`${name}: ${body.length} lines. Check the column mapping and the type, then Save.`);
+ $('view').innerHTML=`<div class="bar">Post as <b>${esc($('type').value)}</b>${sheetDropdown} <button id="save">Save to database</button><button id="cancel">Cancel</button></div><table><tr><th>Actions</th>`+head.map(h=>`<th>${esc(h)}<br><select><option value="">(skip)</option>${['Type','QTY',...COLS].map(c=>`<option${!(hasOQ&&isGrey(h))&&(map(h)===c||h===c)?' selected':''}>${esc(c)}</option>`).join('')}</select></th>`).join('')+'</tr>'+body.slice(0,50).map((r,ri)=>'<tr><td><button data-pv-e="'+ri+'" title="Edit">✎</button> <button data-pv-d="'+ri+'" title="Delete">✕</button></td>'+head.map((_,i)=>`<td>${esc(r[i] instanceof Date?iso(r[i]):r[i])}</td>`).join('')+'</tr>').join('')+'</table>';
+ /* Sheet selector handler */
+ const sheetSel=$('sheetSel');if(sheetSel)sheetSel.onchange=e=>{currentSheetIdx=+e.target.value;const s=sheetResults[currentSheetIdx];preview(s,s.sheetName)};
  /* Preview row edit/delete handlers */
  $('view').querySelectorAll('[data-pv-e]').forEach(btn=>btn.onclick=()=>{const ri=+btn.dataset.pvE,r=body[ri];const edited={};head.forEach((h,i)=>{const v=prompt('Edit '+h+':',r[i]??'');if(v!==null)edited[i]=v});Object.assign(r,edited);preview({head,body,meta,check},name)});
  $('view').querySelectorAll('[data-pv-d]').forEach(btn=>btn.onclick=()=>{const ri=+btn.dataset.pvD;if(confirm('Delete this row from preview?')){body.splice(ri,1);preview({head,body,meta,check},name)}});
- $('cancel').onclick=()=>{msg('');draw()};if(check){const bad=check.filter(c=>Math.abs(c.sum-c.total)>1);msg($('msg').textContent+` Booking total check: ${check.length-bad.length} of ${check.length} pages match.`+bad.map(c=>` Page ${c.page} (${c.erp}): read ${c.sum} Kg, sheet says ${c.total} Kg.`).join(''))}if(body.length>50)msg($('msg').textContent+` The preview shows the first 50 lines; Save stores all ${body.length}.`);if(![...$('view').querySelectorAll('select')].some(x=>x.value==='Yarn Count'))msg($('msg').textContent+' No Yarn Count heading found: pick the column in its list, or the count is taken from the description text.');if(Object.keys(meta).length)msg($('msg').textContent+' From the top of the sheet: '+Object.entries(meta).map(e=>e.join(' = ')).join(', ')+'.');
- $('save').onclick=async()=>{const m=[...$('view').querySelectorAll('select')].map(s=>s.value),sig=r=>JSON.stringify(['Type',...COLS.filter(c=>!CALC.has(c))].map(c=>String(r[c]??''))),seen=new Set(data.map(sig)),add=[];let dup=0;
+ $('cancel').onclick=()=>{msg('');draw()};if(check){const bad=check.filter(c=>Math.abs(c.sum-c.total)>1);msg($('msg').textContent+` Booking total check: ${check.length-bad.length} of ${check.length} pages match.`+bad.map(c=>` Page ${c.page} (${c.erp}): read ${c.sum} Kg, sheet says ${c.total} Kg.`).join(''))}if(body.length>50)msg($('msg').textContent+` The preview shows the first 50 lines; Save stores all ${body.length}.`);if(![...$('view').querySelectorAll('table select')].some(x=>x.value==='Yarn Count'))msg($('msg').textContent+' No Yarn Count heading found: pick the column in its list, or the count is taken from the description text.');if(Object.keys(meta).length)msg($('msg').textContent+' From the top of the sheet: '+Object.entries(meta).map(e=>e.join(' = ')).join(', ')+'.');
+ $('save').onclick=async()=>{const m=[...$('view').querySelectorAll('table select')].map(s=>s.value),sig=r=>JSON.stringify(['Type',...COLS.filter(c=>!CALC.has(c))].map(c=>String(r[c]??''))),seen=new Set(data.map(sig)),add=[];let dup=0;
   body.forEach(r=>{if(r.some(v=>/^(grand|sub)?\s*total\s*[:=]?$/i.test(String(v).trim())))return;const o={Type:$('type').value};const got={};head.map((_,i)=>i).sort((a,b)=>rank(head[b])-rank(head[a])).forEach(i=>{const c=m[i];let v=r[i];if(!c||v===''||v==null)return;if(/Date$/.test(c))v=iso(v);if(c==='Type'){if(TYPES[v])o.Type=v;return}if(o[c]==null){o[c]=String(v);got[c]={v:[n(v)],total:/^total/.test(k(head[i]))}}else if(SUMS.includes(c)&&got[c]&&!got[c].total&&!got[c].v.includes(n(v))){got[c].v.push(n(v));o[c]=String(n(o[c])+n(v))}});
    if(o.QTY){o[TYPES[o.Type]]??=o.QTY;delete o.QTY}for(const c in meta)o[c]??=/Date$/.test(c)?iso(meta[c]):meta[c];route(o,r,head);if(Object.keys(o).length<3)return;quality(o);seen.has(sig(o))?dup++:add.push(o)});
   msg('Saving...');await tx(s=>add.forEach(o=>{const q=s.add(o);q.onsuccess=()=>o.id=q.result}));for(const o of add)data.push(o);recalc();msg(`${add.length} rows saved, ${dup} already in database (skipped).`)}}
