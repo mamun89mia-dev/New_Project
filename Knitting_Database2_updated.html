@@ -122,7 +122,9 @@ for(const [a,b] of Object.entries(RN))KM.set(k(a),b);
 function byWords(h){const x=k(h);if(/challa?n/.test(x))return'Challan No';if(/balance|rate|value|price|roll|bag|pcs|date|status|category|location|remark|order|program|no$|by$/.test(x))return'';
  const fabric=/fab|grey|gray/.test(x)||(!/yarn/.test(x)&&/^Fabrics/.test($('type').value));
  if(/return|retrun|rtn/.test(x)){if(/from|store|floor|subcontract|outside|inhouse/.test(x))return'Yarn Return to Store Qty (kg)';if(/spin|supplier|party|mill/.test(x))return'Yarn Return to Party/Spinning';return'Yarn Return to Store Qty (kg)'}
- const rc=/rec[eiv]|recd|rcv/.test(x),is=/issue|deliv|deli|dlv|sent/.test(x);if(!rc&&!is)return'';
+ /* Supplier yarn delivery challan = our receipt */
+ const supplierDelivery=/deliv.*challan|challan.*deliv|supplier.*deliv|deliv.*supplier/.test(x);
+ const rc=/rec[eiv]|recd|rcv/.test(x)||supplierDelivery,is=/issue|deliv|deli|dlv|sent/.test(x)&&!supplierDelivery;if(!rc&&!is)return'';
  if(/dye/.test(x))return rc?'Yarn Received from Fiber Dyeing (Dyeing & Reconning Purpose)':'Yarn Delivery to Fiber Dyeing (Dyeing & Reconning Purpose)';
  return rc?(fabric?'Fabrics Received Qty (kg)':'Total Yarn Received Qty (kg)'):(fabric?'Fabrics Delivery Qty':'Yarn Issue/Delivery')}
 for(const [a,b] of Object.entries({outsideknittingparty:'Subcontract Knitting Party',fabricscomposition:'Composition',yarncomposition:'Composition',singleorderno:'Single Order',cluborderno:'Order No(Club)',convertionratebdt:'Convertion Rate',deliveryvaluebdt:'Delivery Value(Tk)',fdia:'Finished/Dia',finisheddia:'Finished/Dia'}))KM.set(a,b);
@@ -132,7 +134,12 @@ const map=h=>{const x=k(h);const O=Object.entries(RN).find(([a])=>k(a)===x);if(O
  if(/^(workorder|wo)(no|number)?$|^(masl|erp|order)number$/.test(x))return'Order No(Club)';
  /* Weight (kg) in yarn context maps to Total Yarn Received Qty */
  if(/^(net)?weight(in)?(kgs?)?$/.test(x)){const t=$('type').value;if(/Yarn|Booking/.test(t))return'Y';return'QTY'}
- if(isYarnReq(h))return $('type').value==='Booking'?OQ:'';if(isGrey(h))return $('type').value==='Booking'?OQ:'';if(/^(party|customer|client|supplier)(name|billto)?$|^(billto|partyname|suppliername)/.test(x))return'Party Name';
+ if(isYarnReq(h))return $('type').value==='Booking'?OQ:'';if(isGrey(h))return $('type').value==='Booking'?OQ:'';
+ /* Supplier/company name in delivery challan context maps to Yarn Brand */
+ if(/^(party|customer|client|supplier)(name|billto)?$|^(billto|partyname|suppliername)/.test(x)){
+   const t=$('type').value;
+   if(/Yarn Received|Booking/.test(t) && /supplier|company|firm|ltd|limited/.test(x))return'Yarn Brand';
+   return'Party Name'}
  if(/gsm/.test(x)&&!/yarn|qty|kg|value/.test(x))return'GSM';
  if(/dia(meter)?/.test(x)&&!/media|^india|diagram/.test(x)){if(/mc|machine|knit/.test(x))return'M/C Dia';return'Finished/Dia'}
  if(x==='sl'&&!/[\/]/.test(h))return'';/* serial number, not S/L */
@@ -156,7 +163,7 @@ function rank(h){const x=k(h);if(/^total.*(rec|rcv|issue|deliv|return)/.test(x))
 const b64=f=>new Promise(ok=>{const r=new FileReader();r.onload=()=>ok(r.result.split(',')[1]);r.readAsDataURL(f)});
 async function shrink(f){const im=await createImageBitmap(f),z=Math.min(1,1600/Math.max(im.width,im.height)),c=document.createElement('canvas');c.width=im.width*z;c.height=im.height*z;c.getContext('2d').drawImage(im,0,0,c.width,c.height);return c.toDataURL('image/jpeg',.85).split(',')[1]}
 async function ai(file,text){let key=localStorage.getItem('KNITTING_ERP_CLAUDE_KEY')||setKey();if(!key)throw Error('This file needs AI. Add a Claude or Gemini API key.');
- const p='Extract every data line of this knitting store document (English or Bangla). Return only compact JSON {"head":[column names],"rows":[[values in head order]]}. Include only columns that appear, using these names: '+COLS.filter(c=>!CALC.has(c)).join(', ')+', QTY (main quantity). Yarn Type means yarn quality such as '+QUAL.join(', ')+'; copy it as written. C/C Size is collar/cuff size. Any order, MASL No or ERP No goes to Order No(Club). Customer or supplier is Party Name; GSM means finished GSM; Dia means finished dia unless it is machine dia; repeat header details such as party and order on every row. On a booking sheet Grey Yarn Qnty (kg) is Order Qty, not the grey fabric or finished quantity. Never guess.'+(text?'\nDOCUMENT:\n'+text:'');
+ const p='Extract every data line of this knitting store document (English or Bangla). Return only compact JSON {"head":[column names],"rows":[[values in head order]]}. Include only columns that appear, using these names: '+COLS.filter(c=>!CALC.has(c)).join(', ')+', QTY (main quantity). Yarn Type means yarn quality such as '+QUAL.join(', ')+'; copy it as written. C/C Size is collar/cuff size. Any order, MASL No or ERP No goes to Order No(Club). Customer or supplier is Party Name; GSM means finished GSM; Dia means finished dia unless it is machine dia; repeat header details such as party and order on every row. On a booking sheet Grey Yarn Qnty (kg) is Order Qty, not the grey fabric or finished quantity. IMPORTANT: If this is a supplier yarn delivery challan (e.g., "Yarn Delivery Challan" from a supplier like KAMAL YARN LIMITED), the supplier\'s delivery means OUR receipt. Map: Weight (Kg) → Total Yarn Received Qty (kg), Quantity (Bag) → Yarn Received/Deli Bag, Supplier company name → Yarn Brand, and set Type to "Yarn Received". Never guess.'+(text?'\nDOCUMENT:\n'+text:'');
  const img=file&&/^image\//.test(file.type),d=file&&(img?await shrink(file):await b64(file)),m=file&&(img?'image/jpeg':file.type||'application/pdf'),cl=key.startsWith('sk-ant-');msg('AI is reading...');
  const res=await fetch(cl?'https://api.anthropic.com/v1/messages':'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent',{method:'POST',headers:cl?{'content-type':'application/json','x-api-key':key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'}:{'content-type':'application/json','x-goog-api-key':key},
  body:JSON.stringify(cl?{model:'claude-haiku-5-5',max_tokens:32000,messages:[{role:'user',content:[...(d?[{type:m==='application/pdf'?'document':'image',source:{type:'base64',media_type:m,data:d}}]:[]),{type:'text',text:p}]}]}:{contents:[{parts:[...(d?[{inline_data:{mime_type:m,data:d}}]:[]),{text:p}]}],generationConfig:{responseMimeType:'application/json'}})});
