@@ -309,11 +309,19 @@ function route(o,r,head){yarnCount(o,r,head);const get=re=>{const i=head.findInd
  if(!bill)return;o['Received Or Delivery Category']??=bill;o.Type='Fabrics Delivery';
  if(/yarn.*return/i.test(bill)){move(DL,SP);o.Type='Yarn Delivery (Outside)'}else if(/process.*loss/i.test(bill))move(DL,'Process Loss')}
 function preview({head,body,meta={},check},name){const hasOQ=head.some(h=>!isGrey(h)&&map(h)===OQ);/* includes Grey Yarn Qnty *//* a real Order Qty column wins */
- const sheetDropdown=sheetResults.length>1?`<select id="sheetSel" style="margin-left:10px">${sheetResults.map((s,i)=>`<option value="${i}" ${i===currentSheetIdx?'selected':''}>${esc(s.sheetName)} (${s.body.length} rows)</option>`).join('')}</select>`:'';
+ const sheetDropdown=sheetResults.length>1?`<select id="sheetSel" style="margin-left:10px"><option value="-1" ${currentSheetIdx===-1?'selected':''}>All Sheets Combined View (${sheetResults.length} sheets)</option>${sheetResults.map((s,i)=>`<option value="${i}" ${i===currentSheetIdx?'selected':''}>${esc(s.sheetName)} (${s.body.length} rows)</option>`).join('')}</select>`:'';
  msg(`${name}: ${body.length} lines. Check the column mapping and the type, then Save.`);
  $('view').innerHTML=`<div class="bar">Post as <b>${esc($('type').value)}</b>${sheetDropdown} <button id="save">Save to database</button><button id="cancel">Cancel</button></div><table><tr><th>Actions</th>`+head.map(h=>`<th>${esc(h)}<br><select><option value="">(skip)</option>${['Type','QTY',...COLS].map(c=>`<option${!(hasOQ&&isGrey(h))&&(map(h)===c||h===c)?' selected':''}>${esc(c)}</option>`).join('')}</select></th>`).join('')+'</tr>'+body.slice(0,50).map((r,ri)=>'<tr><td><button data-pv-e="'+ri+'" title="Edit">✎</button> <button data-pv-d="'+ri+'" title="Delete">✕</button></td>'+head.map((_,i)=>`<td>${esc(r[i] instanceof Date?iso(r[i]):r[i])}</td>`).join('')+'</tr>').join('')+'</table>';
  /* Sheet selector handler */
- const sheetSel=$('sheetSel');if(sheetSel)sheetSel.onchange=e=>{currentSheetIdx=+e.target.value;const s=sheetResults[currentSheetIdx];preview(s,s.sheetName)};
+ const sheetSel=$('sheetSel');if(sheetSel)sheetSel.onchange=e=>{const val=+e.target.value;currentSheetIdx=val;
+  if(val===-1){
+   /* All sheets combined view */
+   const headSet=new Set();sheetResults.forEach(s=>s.head.forEach(h=>headSet.add(h)));
+   const head=[...headSet,'Source Sheet'];const body=[];
+   sheetResults.forEach(s=>{s.body.forEach(row=>{const newRow=head.map((h,hi)=>hi===head.length-1?s.sheetName:(s.head.indexOf(h)>=0?row[s.head.indexOf(h)]:''));body.push(newRow)})});
+   preview({head,body,meta:{},check:null},'All Sheets Combined');
+  }else{const s=sheetResults[val];preview(s,s.sheetName)}
+ };
  /* Preview row edit/delete handlers */
  $('view').querySelectorAll('[data-pv-e]').forEach(btn=>btn.onclick=()=>{const ri=+btn.dataset.pvE,r=body[ri];const edited={};head.forEach((h,i)=>{const v=prompt('Edit '+h+':',r[i]??'');if(v!==null)edited[i]=v});Object.assign(r,edited);preview({head,body,meta,check},name)});
  $('view').querySelectorAll('[data-pv-d]').forEach(btn=>btn.onclick=()=>{const ri=+btn.dataset.pvD;if(confirm('Delete this row from preview?')){body.splice(ri,1);preview({head,body,meta,check},name)}});
