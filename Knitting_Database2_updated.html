@@ -181,11 +181,16 @@ async function ai(file,text){let key=localStorage.getItem('KNITTING_ERP_CLAUDE_K
  const o=await res.json();if(!res.ok)throw Error(o.error?.message||res.status);if(o.stop_reason==='max_tokens'||o.candidates?.[0]?.finishReason==='MAX_TOKENS')throw Error('File too long for AI; split it');
  const t=cl?o.content.map(c=>c.text||'').join(''):o.candidates[0].content.parts.map(x=>x.text||'').join('');const j=JSON.parse(t.slice(t.indexOf('{'),t.lastIndexOf('}')+1));return{head:j.head||[],body:j.rows||[]}}
 function setKey(){const v=(prompt('Claude (sk-ant-...) or Gemini API key:')||'').trim();if(v)localStorage.setItem('KNITTING_ERP_CLAUDE_KEY',v);return v}
-function parseSheet(buf){const o={type:'array',raw:true,dense:true,cellDates:true,cellFormula:true,sheetStubs:true,cellHTML:false,cellText:false},names=XLSX.read(buf,{type:'array',bookSheets:true}).SheetNames;
- const s=names.find(x=>x==='Database'||x==='In-House Bulk')||names[0],ws=XLSX.read(buf,{...o,sheets:s}).Sheets[s];const D=ws['!data']||ws,memo=new Map(),num=(r,c)=>{const x=D[r]&&D[r][c];if(!x)return 0;if(x.t!=='z'&&x.v!==undefined&&x.v!=='')return +x.v||0;if(!x.f)return 0;const key=r+','+c;if(memo.has(key))return memo.get(key);memo.set(key,0);
- const e=x.f.replace(/\$?\b([A-Z]{1,3})\$?(\d+)\b/g,(m,a,b)=>'('+num(b-1,XLSX.utils.decode_col(a))+')').replace(/(\d+(\.\d+)?)%/g,'($1/100)').replace(/[+-]/g,' $& ');let v;if(/^[\d.+\-*\/() ]+$/.test(e)){try{v=+Function('return '+e)().toFixed(4)}catch(q){}}if(v!==undefined)memo.set(key,v);return v};
- for(let r=0;r<D.length;r++)if(D[r])for(let c=0;c<D[r].length;c++){const x=D[r][c];if(x&&x.f&&(x.t==='z'||x.v===undefined||x.v==='')){const v=num(r,c);if(v!==undefined){x.v=v;x.t='n'}}}
- return{sheet:s,names:names.length,g:XLSX.utils.sheet_to_json(ws,{header:1,defval:'',blankrows:false})}}
+function parseSheet(buf){const o={type:'array',raw:true,dense:true,cellDates:true,cellFormula:true,sheetStubs:true,cellHTML:false,cellText:false},wb=XLSX.read(buf,{type:'array'}),names=wb.SheetNames;
+ const results=[];
+ for(const s of names){
+  const ws=wb.Sheets[s];if(!ws)continue;const D=ws['!data']||ws,memo=new Map(),num=(r,c)=>{const x=D[r]&&D[r][c];if(!x)return 0;if(x.t!=='z'&&x.v!==undefined&&x.v!=='')return +x.v||0;if(!x.f)return 0;const key=r+','+c;if(memo.has(key))return memo.get(key);memo.set(key,0);
+   const e=x.f.replace(/\$?\b([A-Z]{1,3})\$?(\d+)\b/g,(m,a,b)=>'('+num(b-1,XLSX.utils.decode_col(a))+')').replace(/(\d+(\.\d+)?)%/g,'($1/100)').replace(/[+-]/g,' $& ');let v;if(/^[\d.+\-*\/() ]+$/.test(e)){try{v=+Function('return '+e)().toFixed(4)}catch(q){}}if(v!==undefined)memo.set(key,v);return v};
+  for(let r=0;r<D.length;r++)if(D[r])for(let c=0;c<D[r].length;c++){const x=D[r][c];if(x&&x.f&&(x.t==='z'||x.v===undefined||x.v==='')){const v=num(r,c);if(v!==undefined){x.v=v;x.t='n'}}}
+  const g=XLSX.utils.sheet_to_json(ws,{header:1,defval:'',blankrows:false});
+  if(g.length>0)results.push({sheet:s,g});
+ }
+ return{sheets:results,names:names.length}}
 let W;try{W=new Worker(URL.createObjectURL(new Blob([`importScripts('https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js');${parseSheet}onmessage=e=>{try{postMessage(parseSheet(e.data))}catch(x){postMessage({err:x.message})}}`],{type:'text/javascript'})))}catch(e){}
 const parse=buf=>new Promise((ok,no)=>{const main=()=>{try{ok(parseSheet(buf))}catch(x){no(x)}};if(!W)return main();W.onmessage=e=>e.data.err?no(Error(e.data.err)):ok(e.data);W.onerror=e=>{e.preventDefault();W=null;main()};W.postMessage(buf)});
 /* PDF: every page. Text PDFs are read here; scanned or unrecognised ones go to AI one page at a time */
@@ -272,7 +277,29 @@ async function readPdf(f){if(!window.pdfjsLib){await script(PDFJS+'pdf.min.js');
 async function read(f){const t0=performance.now();msg('Reading '+f.name+'...');let out=[];
  if(/\.pdf$/i.test(f.name)){out=[await readPdf(f)];f={name:`${f.name} (all ${out[0].pages} pages)`}}else if(/\.(png|jpe?g|webp)$/i.test(f.name))out=[await ai(f)];
  else if(/\.docx$/i.test(f.name)){if(!window.mammoth)await new Promise((ok,no)=>{const s=document.createElement('script');s.src='https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.8.0/mammoth.browser.min.js';s.onload=ok;s.onerror=no;document.head.appendChild(s)});out=[await ai(null,(await mammoth.extractRawText({arrayBuffer:await f.arrayBuffer()})).value)]}
- else{const r=await parse(await f.arrayBuffer()),x=grids(r.g);out=[x||await ai(null,r.g.map(l=>l.join(',')).join('\n'))];if(r.names>1)f={name:f.name+' (sheet: '+r.sheet+')'}}
+ else{const r=await parse(await f.arrayBuffer());
+  if(r.sheets&&r.sheets.length>0){
+   msg(`Found ${r.sheets.length} sheet(s). Reading all...`);
+   const results=[];
+   for(const sh of r.sheets){
+    msg(`Reading sheet: ${sh.sheet}...`);
+    const x=grids(sh.g);
+    if(x&&x.body&&x.body.length){results.push({...x,sheetName:sh.sheet})}
+    else if(sh.g&&sh.g.length>0){const aiResult=await ai(null,sh.g.map(l=>l.join(',')).join('\n'));if(aiResult.head&&aiResult.body.length)results.push({...aiResult,sheetName:sh.sheet})}
+   }
+   if(results.length===0)throw Error('No data found in any sheet');
+   if(results.length===1){out=[results[0]];f={name:`${f.name} (sheet: ${results[0].sheetName})`}}
+   else{
+    /* Multiple sheets with data: combine with sheet name in remarks */
+    const headSet=new Set();results.forEach(r2=>r2.head.forEach(h=>headSet.add(h)));
+    const head=[...headSet];const body=[];
+    results.forEach(r2=>{r2.body.forEach(row=>{const newRow=head.map(h=>{const i=r2.head.indexOf(h);return i>=0?row[i]:''});if(r2.sheetName)newRow.push(`Sheet: ${r2.sheetName}`);body.push(newRow)})});
+    head.push('Source Sheet');
+    out=[{head,body,meta:{},check:null}];
+    f={name:`${f.name} (${results.length} sheets with data)`}
+   }
+  }else{out=[await ai(null,'')]}
+ }
  preview(out[0],f.name);$('msg').textContent+=` Read in ${((performance.now()-t0)/1000).toFixed(1)} s.`}
 /* Yarn Count: Excel turns a typed 30/1 into a date; it may also sit inside a description */
 const CNT=/(?<![\d\/.-])((?:[4-9]|[1-9]\d)\s?\/\s?[1-4]|\d{2,3}\s?D(?:\/\d+)?|(?:[4-9]|[1-9]\d)\s?(?:'?s\b|Ne\b))(?![\d\/.-])/i;
