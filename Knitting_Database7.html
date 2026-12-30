@@ -1,0 +1,421 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Knitting Store Database</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<style>body{font:12px system-ui,sans-serif;margin:0;display:flex;flex-direction:column;height:100vh}header{background:#14532d;color:#fff;padding:8px 12px;font-weight:700}.bar{display:flex;gap:6px;flex-wrap:wrap;padding:6px 10px;align-items:center}button,select,input,label.b{font:inherit;padding:5px 9px;border:1px solid #cbd5e1;border-radius:6px;background:#fff;cursor:pointer}label.b{border:2px dashed #16a34a}#view{flex:1;overflow:auto}table{border-collapse:collapse;white-space:nowrap}th,td{border:1px solid #cbd5e1;padding:3px 6px}th{background:#dcfce7}th .fbtn{font:inherit;padding:0 4px;margin-left:4px;border:1px solid #86efac;border-radius:4px;background:#fff;cursor:pointer;font-size:10px;line-height:1.4}th .fbtn.active{background:#16a34a;color:#fff;border-color:#16a34a}thead{position:sticky;top:0}tfoot{position:sticky;bottom:0}tfoot th{background:#fef08a;text-align:right;border-top:2px solid #854d0e}#form{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:6px;padding:10px}#form label{display:flex;flex-direction:column}#msg{padding:4px 10px;color:#1d4ed8}</style></head><body>
+<header>MN Dyeing — Knitting Store Database</header>
+<div class="bar"><select id="type"></select><button id="add">+ New Entry</button><label class="b">📎 Attach any file<input id="file" type="file" hidden></label><input id="q" placeholder="Search"><select id="ft"></select><button id="xl">⬇ Download Excel</button><button id="prev">◀</button><span id="pg"></span><button id="next">▶</button><button id="wipe">🗑 Delete All</button><button id="key">AI Key</button></div>
+<div id="msg"></div><div id="view"></div>
+<script>
+const COLS='Date|Challan No|Party Name|Program No|Subcontract Knitting Party|Buyer|Order No(Club)|Program No (2)|Single Order|Yarn Use From|PI NO|Yarn Count|Yarn Type|Composition|Certification|Yarn Brand|Lot|Shade|Received Or Delivery Category|Fabrics Type|Color|GSM|S/L|C/C Size|M/C Dia|Finished/Dia|Opening Stock|Order Qty|PI Qty|Total Yarn Received Qty (kg)|Yarn Received/Deli Bag|Yarn Received Balance|Yarn Issue/Delivery|Yarn Delivery Balance|Yarn Return to Store Qty (kg)|Reject+Process Loss|Yarn Return to Party/Spinning|Yarn Delivery to Fiber Dyeing (Dyeing & Reconning Purpose)|Yarn Received from Fiber Dyeing (Dyeing & Reconning Purpose)|Yarn Stock|Yarn Location|Fabrics Received Qty (kg)|Fabrics Received Roll|Collar/Cuff Rcvd Pcs|Collar/Cuff Rcvd Weight|Collar/Cuff Rcvd Balance PCS|Fabrics Received Balance|Outside Rcvd Balance|Fabrics Delivery Qty|Reject Fabrics Delivery|Process Loss|Collar Delivery Qty in Pcs|Cuff Delivery Qty In Pcs|Total Delivery|Delivery Balance|Total Fabrics Stock Qty|Floor Yarn|Yarn Balance /Party Clossing|Order Balance|In hand Yarn & Fabrics Stock|Outside Yarn Balance|Total Stock Qty|Yarn Test Report|Bill Date|Bill No|Knitting Rate($)|Delivery Value ($/Tk)|Collar Value ($/Tk)|Cuff Value ($/Tk)|Total Value ($/TK)|Out Side Collar/Cuff Value ($/Tk)|Convertion Rate|Delivery Value(Tk)|Price Per Kgs|Month|Year|Remarks|Requisition Qty|Fabrics Production Qty'.split('|');
+const Y='Total Yarn Received Qty (kg)',IS='Yarn Issue/Delivery',RF='Yarn Return to Store Qty (kg)',SP='Yarn Return to Party/Spinning',TD='Yarn Delivery to Fiber Dyeing (Dyeing & Reconning Purpose)',FD='Yarn Received from Fiber Dyeing (Dyeing & Reconning Purpose)',FR='Fabrics Received Qty (kg)',DL='Fabrics Delivery Qty',OQ='Order Qty',LOSS='Reject+Process Loss';
+const TYPES={'Booking':OQ,'Yarn Received':Y,'Yarn Requisition':'Requisition Qty','Yarn Issue (Inhouse)':IS,'Yarn Delivery (Outside)':IS,'Dyed Yarn Received':FD,'Yarn Return to Store (Inhouse)':RF,'Yarn Return to Store (Outside)':RF,'Fabrics Production (Inhouse)':'Fabrics Production Qty','Fabrics Production (Outside)':'Fabrics Production Qty','Fabrics Received':FR,'Fabrics Delivery':DL};
+const CALC=new Set(['Yarn Received Balance','Yarn Delivery Balance','Yarn Stock','Collar/Cuff Rcvd Balance PCS','Fabrics Received Balance','Outside Rcvd Balance','Total Delivery','Delivery Balance','Total Fabrics Stock Qty','Floor Yarn','Yarn Balance /Party Clossing','Order Balance','In hand Yarn & Fabrics Stock','Outside Yarn Balance','Total Stock Qty','Month','Year']);
+const $=i=>document.getElementById(i),n=v=>parseFloat(String(v??'').replace(/,/g,''))||0,k=s=>String(s??'').toLowerCase().replace(/[^a-z0-9]/g,''),esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])),msg=t=>$('msg').textContent=t;
+/* Expanded RN mapping covering all requirement heading variations */
+const RN={
+  /* Received Quantity variations */
+  "Receive": "Total Yarn Received Qty (kg)",
+  "Received": "Total Yarn Received Qty (kg)",
+  "Rcvd": "Total Yarn Received Qty (kg)",
+  "Recv": "Total Yarn Received Qty (kg)",
+  "Receive Qty": "Total Yarn Received Qty (kg)",
+  "Received Qty": "Total Yarn Received Qty (kg)",
+  "Total Receive": "Total Yarn Received Qty (kg)",
+  "Yarn Received": "Total Yarn Received Qty (kg)",
+  "Yarn Rcvd": "Total Yarn Received Qty (kg)",
+  "Yarn Received Qty": "Total Yarn Received Qty (kg)",
+  "Total Yarn Received Qty": "Total Yarn Received Qty (kg)",
+  /* Issue and Delivery variations */
+  "Issue": "Yarn Issue/Delivery",
+  "Issued": "Yarn Issue/Delivery",
+  "Yarn Issue": "Yarn Issue/Delivery",
+  "Yarn Delivery": "Yarn Issue/Delivery",
+  "Delivery Qty": "Yarn Issue/Delivery",
+  "Delivered Qty": "Yarn Issue/Delivery",
+  "Issue Qty": "Yarn Issue/Delivery",
+  "Yarn Sent": "Yarn Issue/Delivery",
+  "Yarn Issue Qty": "Yarn Issue/Delivery",
+  "Yarn Issue To knitting Floor/Party": "Yarn Issue/Delivery",
+  /* Yarn Return to Store variations */
+  "Yarn Return to Store": "Yarn Return to Store Qty (kg)",
+  "Return to Store": "Yarn Return to Store Qty (kg)",
+  "Yarn Return from Floor": "Yarn Return to Store Qty (kg)",
+  "Yarn Return from Party": "Yarn Return to Store Qty (kg)",
+  "Store Return": "Yarn Return to Store Qty (kg)",
+  "Floor Return": "Yarn Return to Store Qty (kg)",
+  "Returned Yarn": "Yarn Return to Store Qty (kg)",
+  "Yarn return from floor/Party": "Yarn Return to Store Qty (kg)",
+  "Yarn Return From Subcontract Party": "Yarn Return to Store Qty (kg)",
+  /* Yarn Return to Party/Spinning variations */
+  "Yarn Return to Spinning": "Yarn Return to Party/Spinning",
+  "Return to Spinning": "Yarn Return to Party/Spinning",
+  "Yarn Return to Party": "Yarn Return to Party/Spinning",
+  "Return to Party": "Yarn Return to Party/Spinning",
+  "Return to Supplier": "Yarn Return to Party/Spinning",
+  "Spinning Mill Return": "Yarn Return to Party/Spinning",
+  "Yarn Return to Spinning/ Party": "Yarn Return to Party/Spinning",
+  /* Fabrics Received variations */
+  "Fabrics Received": "Fabrics Received Qty (kg)",
+  "Fabric Received": "Fabrics Received Qty (kg)",
+  "Fabrics Receive": "Fabrics Received Qty (kg)",
+  "Inhouse Fabrics Received": "Fabrics Received Qty (kg)",
+  "Outside Fabrics Received": "Fabrics Received Qty (kg)",
+  "Fabric Rcvd": "Fabrics Received Qty (kg)",
+  "Fabrics Received Qty": "Fabrics Received Qty (kg)",
+  "Fabrics Received from Floor/Party": "Fabrics Received Qty (kg)",
+  /* Collar/Cuff Size variations */
+  "C/C Size": "C/C Size",
+  "Collar Size": "C/C Size",
+  "Cuff Size": "C/C Size",
+  "Collar Cuff Size": "C/C Size",
+  "Collar & Cuff Size": "C/C Size",
+  "Collar/Cuff Size": "C/C Size",
+  /* Order Number variations */
+  "Order No": "Order No(Club)",
+  "Order Number": "Order No(Club)",
+  "MASL No": "Order No(Club)",
+  "MASL Number": "Order No(Club)",
+  "ERP No": "Order No(Club)",
+  "ERP Number": "Order No(Club)",
+  "Work Order": "Order No(Club)",
+  /* Other mappings */
+  "Finisfed/Dia": "Finished/Dia"
+};
+let data=[],page=0,db,calc=[],sheetResults=[],currentSheetIdx=0,filters={};
+const idb=()=>new Promise((ok,no)=>{const r=indexedDB.open('mnKnitDB',1);r.onupgradeneeded=()=>r.result.createObjectStore('r',{keyPath:'id',autoIncrement:true});r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});
+const tx=fn=>new Promise((ok,no)=>{const t=db.transaction('r','readwrite'),out=fn(t.objectStore('r'));t.oncomplete=()=>ok(out);t.onerror=t.onabort=()=>no(t.error)});
+const load=()=>new Promise(ok=>{db.transaction('r').objectStore('r').getAll().onsuccess=e=>{data=e.target.result;for(const r of data)for(const [a,b] of Object.entries(RN))if(a in r){r[b]=b in r?String((+r[b]||0)+(+r[a]||0)):r[a];delete r[a]}data.forEach(club);recalc();ok()}});
+const iso=v=>{const mm=String(v??'').trim().match(/^(\d{1,2})[-\s.\/]([A-Za-z]{3})[a-z]*[-\s.\/,]+(\d{2}|\d{4})$/);if(mm){const i='janfebmaraprmayjunjulaugsepoctnovdec'.indexOf(mm[2].toLowerCase());if(i>=0)return`${mm[3].length<3?'20'+mm[3]:mm[3]}-${String(i/3+1).padStart(2,'0')}-${mm[1].padStart(2,'0')}`}if(v instanceof Date){const d=new Date(v.getTime()+432e5);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}const m=String(v??'').trim().match(/^(\d{1,2})[-./](\d{1,2})[-./](\d{2,4})$/);return m?`${m[3].length<3?'20'+m[3]:m[3]}-${m[2].padStart(2,'0')}-${m[1].padStart(2,'0')}`:String(v??'').trim()};
+/* totals: entry columns are added up; balance columns add only the latest balance of each group */
+const GRP={'Yarn Received Balance':'p','Yarn Delivery Balance':'o','Order Balance':'o','Outside Rcvd Balance':'o','Outside Yarn Balance':'o','Yarn Stock':'l','Collar/Cuff Rcvd Balance PCS':'f','Fabrics Received Balance':'f','Delivery Balance':'f','Total Fabrics Stock Qty':'f','Floor Yarn':'y','Yarn Balance /Party Clossing':'y'};
+const SUMS=COLS.filter(c=>(/Qty|Bag|Roll|Pcs|PCS|Weight|Opening Stock|Value|Return|Reject|Process Loss|Yarn Issue|Fiber Dyeing|Fabrics Received Qty (kg)|Total Delivery/.test(c))&&!GRP[c]&&!/Rate|Test/.test(c));
+let LAST={};
+function totals(a){const t={},r2=x=>+x.toFixed(2);SUMS.forEach(c=>t[c]=r2(a.reduce((s,r)=>s+n(r[c]),0)));
+ for(const c in GRP){const keys=new Set(a.map(r=>r._k[GRP[c]]));let s=0;keys.forEach(x=>s+=LAST[c].get(x)||0);t[c]=r2(s)}
+ t['In hand Yarn & Fabrics Stock']=r2(t['Yarn Stock']+t['Total Fabrics Stock Qty']);t['Total Stock Qty']=r2(t['In hand Yarn & Fabrics Stock']+t['Floor Yarn']);return t}
+/* running balances, oldest first */
+function recalc(){const G={},g=(...a)=>G[a.join('|').toUpperCase()]??={};const add=(o,r,c)=>o[c]=(o[c]||0)+n(r[c]);
+calc=[...data].sort((a,b)=>String(a.Date).localeCompare(String(b.Date))||a.id-b.id).map(r=>{const c={...r},o=r['Order No(Club)']||r['Single Order'],out=/Outside/.test(r.Type);
+ const ord=g('o',o),lot=g('l',r['Yarn Count'],r['Yarn Brand'],r.Lot),fab=g('f',o,r.Color),pi=g('p',r['PI NO'],r['Yarn Count']),pty=g('y',o,r['Subcontract Knitting Party']);
+ [OQ,IS,RF,LOSS,FR].forEach(x=>add(ord,r,x));['Opening Stock',Y,FD,RF,IS,SP,TD].forEach(x=>add(lot,r,x));[OQ,FR,DL,'Reject Fabrics Delivery','Collar/Cuff Rcvd Pcs','Collar Delivery Qty in Pcs','Cuff Delivery Qty In Pcs'].forEach(x=>add(fab,r,x));['PI Qty',Y].forEach(x=>add(pi,r,x));[IS,RF,LOSS,FR].forEach(x=>add(pty,r,x));
+ if(out){add(ord,{a:r[IS]},'a');ord.ob=(ord.ob||0)+n(r[IS])-n(r[RF])-n(r[FR])-n(r[LOSS])}
+ const v=x=>+(x||0).toFixed(2),stock=v(lot['Opening Stock']+lot[Y]+lot[FD]+lot[RF]-lot[IS]-lot[SP]-lot[TD]),floor=v(pty[IS]-pty[RF]-pty[LOSS]-pty[FR]),fs=v(fab[FR]-fab[DL]-fab['Reject Fabrics Delivery']);
+ Object.assign(c,{'Yarn Received Balance':v(pi['PI Qty']-pi[Y]),'Yarn Delivery Balance':v(ord[OQ]-ord[IS]+ord[RF]),'Yarn Stock':stock,'Total Delivery':v(n(r[DL])+n(r['Reject Fabrics Delivery'])),'Collar/Cuff Rcvd Balance PCS':v(fab['Collar/Cuff Rcvd Pcs']-fab['Collar Delivery Qty in Pcs']-fab['Cuff Delivery Qty In Pcs']),'Fabrics Received Balance':v(fab[OQ]-fab[FR]),'Delivery Balance':v(fab[OQ]-fab[DL]-fab['Reject Fabrics Delivery']),'Total Fabrics Stock Qty':fs,'Floor Yarn':floor,'Yarn Balance /Party Clossing':floor,'Order Balance':v(ord[OQ]-ord[FR]),'Outside Rcvd Balance':v(ord.ob),'Outside Yarn Balance':v(ord.ob),'In hand Yarn & Fabrics Stock':v(stock+fs),'Total Stock Qty':v(stock+fs+floor),Month:String(r.Date||'').slice(5,7),Year:String(r.Date||'').slice(0,4)});
+ const rate=n(r['Knitting Rate($)']);if(rate){c['Delivery Value ($/Tk)']=v(n(r[DL])*rate);c['Total Value ($/TK)']=v(c['Delivery Value ($/Tk)']+n(r['Collar Value ($/Tk)'])+n(r['Cuff Value ($/Tk)']));c['Delivery Value(Tk)']=v(c['Total Value ($/TK)']*(n(r['Convertion Rate'])||1));if(n(r[DL]))c['Price Per Kgs']=v(c['Delivery Value(Tk)']/n(r[DL]))}
+ const key=(...a)=>a.join('|').toUpperCase();Object.defineProperty(c,'_k',{value:{o:key(o),l:key(r['Yarn Count'],r['Yarn Brand'],r.Lot),f:key(o,r.Color),p:key(r['PI NO'],r['Yarn Count']),y:key(o,r['Subcontract Knitting Party'])}});
+ return c}).reverse();
+LAST={};for(const c in GRP){const m=LAST[c]=new Map();for(const r of calc)if(!m.has(r._k[GRP[c]]))m.set(r._k[GRP[c]],n(r[c]))}calc.sort((a,b)=>String(b.Date||'').localeCompare(String(a.Date||''))||a.id-b.id);draw()}
+const rows=()=>{const q=$('q').value.toLowerCase(),t=$('ft').value;return calc.filter(r=>(!t||r.Type===t)&&(!q||Object.values(r).join(' ').toLowerCase().includes(q))&&Object.entries(filters).every(([c,s])=>!s.size||s.has(String(r[c]??''))))};
+function draw(){const a=rows(),P=Math.max(1,Math.ceil(a.length/100));page=Math.max(0,Math.min(page,P-1));$('pg').textContent=`${a.length} rows · ${page+1}/${P}`;
+ const T=totals(a),fh=c=>{const s=filters[c];return `<button class="fbtn${s&&s.size?' active':''}" data-fc="${esc(c)}" title="Filter ${esc(c)}">${s&&s.size?'●':'▼'}</button>`};
+ $('view').innerHTML='<table><thead><tr><th></th><th><span class="colname">Type</span> '+fh('Type')+'</th>'+COLS.map(c=>`<th><span class="colname">${esc(c)}</span> ${fh(c)}</th>`).join('')+'</tr></thead>'+a.slice(page*100,page*100+100).map(r=>`<tr><td><button data-e="${r.id}">✎</button> <button data-d="${r.id}">✕</button></td><td>${esc(r.Type)}</td>${COLS.map(c=>`<td>${esc(r[c])}</td>`).join('')}</tr>`).join('')+'<tfoot><tr><th></th><th>TOTAL</th>'+COLS.map(c=>`<th>${T[c]??''}</th>`).join('')+'</tr></tfoot></table>'}
+function form(rec){const t=rec?.Type||$('type').value;$('view').innerHTML=`<div class="bar"><b>${esc(t)}</b> (main quantity: ${esc(TYPES[t]||'')})<button id="save">Save</button><button id="cancel">Cancel</button></div><div id="form">`+COLS.filter(c=>!CALC.has(c)).map(c=>`<label>${esc(c)}<input data-c="${esc(c)}" ${c==='Yarn Type'?'list="qual" placeholder="Yarn quality"':''} ${/Date$/.test(c)?'type="date"':''} value="${esc(rec?rec[c]:c==='Date'?new Date().toLocaleDateString('en-CA'):'')}"></label>`).join('')+'</div><datalist id="qual">'+QUAL.map(q=>`<option value="${q}">`).join('')+'</datalist>';
+ $('cancel').onclick=draw;$('save').onclick=async()=>{const o={Type:t};if(rec)o.id=rec.id;$('form').querySelectorAll('input').forEach(i=>{if(i.value)o[i.dataset.c]=i.value});quality(o);await tx(s=>s.put(o));await load();msg('Saved')}}
+/* Column filter popup: Excel-style per-column value filter */
+function showFilterPopup(btn,col){document.querySelectorAll('.fpopup').forEach(p=>p.remove());
+ const values=[...new Set(calc.map(r=>String(r[col]??'')))].sort(),sel=filters[col]||new Set(),pop=document.createElement('div');
+ pop.className='fpopup';pop.style.cssText='position:fixed;z-index:9999;background:#fff;border:1px solid #94a3b8;border-radius:6px;padding:8px;max-height:320px;overflow:auto;box-shadow:0 4px 12px rgba(0,0,0,.15);min-width:200px';
+ const rc=btn.getBoundingClientRect();pop.style.left=Math.min(rc.left,innerWidth-220)+'px';pop.style.top=(rc.bottom+2)+'px';
+ pop.innerHTML='<div style="font-weight:700;margin-bottom:4px">Filter: '+esc(col)+'</div><label style="display:block"><input type="checkbox" data-all ${sel.size?'':'checked'}> All</label><hr style="margin:4px 0">'+values.map(v=>`<label style="display:block;white-space:nowrap"><input type="checkbox" data-v="${esc(v)}" ${sel.has(v)?'checked':''}> ${esc(v)||'(blank)'}</label>`).join('')+'<hr style="margin:4px 0"><button data-ok style="width:100%">OK</button><button data-clr style="width:100%;margin-top:4px">Clear filter</button>';
+ document.body.appendChild(pop);
+ pop.querySelector('[data-all]').onchange=e=>pop.querySelectorAll('[data-v]').forEach(cb=>cb.checked=e.target.checked);
+ pop.querySelector('[data-ok]').onclick=()=>{const s=new Set([...pop.querySelectorAll('[data-v]:checked')].map(cb=>cb.dataset.v));if(s.size&&s.size!==values.length)filters[col]=s;else delete filters[col];pop.remove();page=0;draw()};
+ pop.querySelector('[data-clr]').onclick=()=>{delete filters[col];pop.remove();page=0;draw()}}
+document.addEventListener('click',e=>{if(!e.target.closest('.fpopup')&&!e.target.closest('[data-fc]'))document.querySelectorAll('.fpopup').forEach(p=>p.remove())});
+/* any file */
+const AL={challan:'Challan No',chno:'Challan No',party:'Party Name',partyname:'Party Name',order:'Order No(Club)',orderno:'Order No(Club)',cluborder:'Order No(Club)',count:'Yarn Count',yarnlot:'Lot',lotno:'Lot',brand:'Yarn Brand',colour:'Color',fabricscolor:'Color',fabricsbookingcolor:'Color',fabrictype:'Fabrics Type',fabcollarcufftype:'Fabrics Type',mcdia:'M/C Dia',fdia:'Finished/Dia',stitchlength:'S/L',challnno:'Challan No',piqty:'PI Qty',fabricsdeliveryqty:DL,deliveryqnty:DL,knitqnty:FR,qty:'QTY',qnty:'QTY',quantity:'QTY'};
+const KM=new Map([...Object.entries(AL),...COLS.map(c=>[k(c),c]),['type','Type']]);KM.set('quality','Yarn Type').set('yarnquality','Yarn Type');
+const QUAL=['Combed','CB','Carded','Kh','CD','CVC'];
+/* Yarn Type = yarn quality: keep one spelling, or pick it up from count / composition text */
+const club=o=>{if(!String(o['Order No(Club)']??'').trim()&&o['Single Order'])o['Order No(Club)']=o['Single Order'];return o};
+function quality(o){club(o);
+ /* Parse description text for composition, color, and yarn type */
+ const desc=String(o['Yarn Type']||'')+' '+String(o.Composition||'')+' '+String(o.Remarks||'');
+ /* Extract Yarn Type (combed, carded, cvc, etc.) */
+ const qt=desc.match(/\b(combed|carded|cvc|cb|cd|kh)\b/i);
+ if(qt&&!QUAL.find(q=>k(q)===k(o['Yarn Type']))){o['Yarn Type']=QUAL.find(q=>k(q)===k(qt[1]))||qt[1]}
+ /* Extract Composition (e.g., "100% cotton", "80% organic cotton") */
+ if(!o.Composition){const comp=desc.match(/(\d+\s?%\s?[a-zA-Z][a-zA-Z\s]*(?:cotton|polyester|viscose|elastane|acrylic|wool|linen))/i);if(comp)o.Composition=comp[1].trim()}
+ /* Extract Color from description (e.g., "(white)", "white") */
+ if(!o.Color){const col=desc.match(/\((white|black|grey|gray|navy|red|blue|green|yellow|orange|pink|brown|maroon|beige|cream|khaki|olive|rust|mustard|indigo|sky|royal)\)/i)||desc.match(/\b(white|black|grey|gray|navy|red|blue|green|yellow|orange|pink|brown|maroon|beige|cream|khaki|olive|rust|mustard|indigo|sky|royal)\b/i);if(col)o.Color=col[1]}
+ /* Clean Yarn Type: remove extra text like "knit yarn (white)" */
+ if(o['Yarn Type']){const cleaned=String(o['Yarn Type']).replace(/\bknit\s+yarn\b/ig,'').replace(/\([^)]*\)/g,'').trim();const q=QUAL.find(x=>k(x)===k(cleaned));o['Yarn Type']=q||cleaned||o['Yarn Type']}
+ return o}
+for(const [a,b] of Object.entries(RN))KM.set(k(a),b);
+/* any wording: receive / issue / delivery / return are recognised by meaning */
+function byWords(h){const x=k(h);if(/challa?n/.test(x))return'Challan No';if(/balance|rate|value|price|roll|bag|pcs|date|status|category|location|remark|order|program|no$|by$/.test(x))return'';
+ const fabric=/fab|grey|gray/.test(x)||(!/yarn/.test(x)&&/^Fabrics/.test($('type').value));
+ if(/return|retrun|rtn/.test(x)){if(/from|store|floor|subcontract|outside|inhouse/.test(x))return'Yarn Return to Store Qty (kg)';if(/spin|supplier|party|mill/.test(x))return'Yarn Return to Party/Spinning';return'Yarn Return to Store Qty (kg)'}
+ /* Supplier yarn delivery challan = our receipt */
+ const supplierDelivery=/deliv.*challan|challan.*deliv|supplier.*deliv|deliv.*supplier/.test(x);
+ const rc=/rec[eiv]|recd|rcv/.test(x)||supplierDelivery,is=/issue|deliv|deli|dlv|sent/.test(x)&&!supplierDelivery;if(!rc&&!is)return'';
+ if(/dye/.test(x))return rc?'Yarn Received from Fiber Dyeing (Dyeing & Reconning Purpose)':'Yarn Delivery to Fiber Dyeing (Dyeing & Reconning Purpose)';
+ return rc?(fabric?'Fabrics Received Qty (kg)':'Total Yarn Received Qty (kg)'):(fabric?'Fabrics Delivery Qty':'Yarn Issue/Delivery')}
+for(const [a,b] of Object.entries({outsideknittingparty:'Subcontract Knitting Party',fabricscomposition:'Composition',yarncomposition:'Composition',singleorderno:'Single Order',cluborderno:'Order No(Club)',convertionratebdt:'Convertion Rate',deliveryvaluebdt:'Delivery Value(Tk)',fdia:'Finished/Dia',finisheddia:'Finished/Dia'}))KM.set(a,b);
+const isGrey=h=>/^(total)?(req|required|booking)?gr[ea]y(fab(ric)?s?)?(req|required|booking)?(qty|qnty|quantity|kgs?)(in)?(kgs?)?$/.test(k(h));
+const isYarnReq=h=>/^(total)?(req|required|booking)?gr[ea]yyarn(req|required)?(qty|qnty|quantity|kgs?)(in)?(kgs?)?$/.test(k(h));
+const BO='Buyer + Order No';
+/* "Buyer / Order No" in one cell: the order number starts at MASL, ERP, JOB or the first 3+ digit number */
+function splitBuyerOrder(v){const t=String(v).replace(/\s+/g,' ').trim(),m=t.match(/(?:(?:masl|erp|job)\s*(?:no)?\s*[#.:-]*\s*)?\d{3,}/i);if(!m)return[t,''];const trim=x=>x.replace(/^[\s\/,|:-]+|[\s\/,|:#-]+$/g,'');
+ if(m.index===0){const i=t.search(/\s*\/\s*[a-z]/i);return i>0?[trim(t.slice(i)),trim(t.slice(0,i))]:['',t]}return[trim(t.slice(0,m.index)),trim(t.slice(m.index))]}
+const map=h=>{const x=k(h);if(/^(buyer(and)?order|orderbuyer)/.test(x))return BO;if(x==='challandate'||x==='challandt')return'Date';
+ if(/^(yarn|yarndescription|yarndetails|descriptionofyarn)$/.test(x))return'Yarn Count';if(/^(yarnname|nameofyarn|itemofyarn|yarncountandtype)$/.test(x))return'Yarn Count';
+ if(/^(yarn)?lots?(no|number|batch|batchno)?$|^batchno?$/.test(x))return'Lot';if(/^(yarn)?brands?(name)?$|^nameofbrand$/.test(x))return'Yarn Brand';const O=Object.entries(RN).find(([a])=>k(a)===x);if(O)return O[1];
+ if(/^(workorder|wo)(no|number)?$|^(masl|erp|order)number$/.test(x))return'Order No(Club)';
+ /* Weight (kg) in yarn context maps to Total Yarn Received Qty */
+ if(/^(net)?weight(in)?(kgs?)?$/.test(x)){const t=$('type').value;if(/Yarn|Booking/.test(t))return'Y';return'QTY'}
+ if(isYarnReq(h))return $('type').value==='Booking'?OQ:'';if(isGrey(h))return $('type').value==='Booking'?OQ:'';
+ /* Supplier/company name in delivery challan context maps to Yarn Brand */
+ if(/^(party|customer|client|supplier)(name|billto)?$|^(billto|partyname|suppliername)/.test(x)){
+   const t=$('type').value;
+   if(/Yarn Received|Booking/.test(t) && /supplier|company|firm|ltd|limited/.test(x))return'Yarn Brand';
+   return'Party Name'}
+ if(/gsm/.test(x)&&!/yarn|qty|kg|value/.test(x))return'GSM';
+ if(/dia(meter)?/.test(x)&&!/media|^india|diagram/.test(x)){if(/mc|machine|knit/.test(x))return'M/C Dia';return'Finished/Dia'}
+ if(x==='sl'&&!/[\/]/.test(h))return'';/* serial number, not S/L */
+ if(/^(yarn|y)?(count|cnt)|^yarnbo[a-z]*count/.test(x))return'Yarn Count';
+ if(!KM.has(x)&&/pcs|piece/.test(x))return/rec|rcv/.test(x)?'Collar/Cuff Rcvd Pcs':/deli|issue/.test(x)?(/cuff/.test(x)&&!/collar/.test(x)?'Cuff Delivery Qty In Pcs':'Collar Delivery Qty in Pcs'):'';
+ if(/(collar|cuff).*size|^cc(size|measurement)/.test(x))return'C/C Size';
+ if(/^(total)?(order|ord|booking|o)(qty|qnty|quantity|kgs?)(in)?(kgs?)?$/.test(x))return OQ;
+ if(/^(order|masl|erp)|maslno|erpno/.test(x)&&!/qty|qnty|kg|date|status|type|balance|value|rate|clos|sheet/.test(x))return'Order No(Club)';
+ if(/^(qty|qnty|quantity)?(in)?kgs?$|^(qty|qnty|quantity)kgs?$/.test(x))return'QTY';
+ if(/^(club)?orderno(club)?(programme|program)/.test(x)||x==='orderclubprogrammeno')return'Order No(Club)';if(KM.has(x))return KM.get(x);
+ if(/collar|cuff/.test(x))return/deliv/.test(x)&&!/size|type|composition/.test(x)?'Collar Delivery Qty in Pcs':'';if(/^fab.*return/.test(x))return'';return byWords(h)};
+function grids(g){let best={score:1};const num=v=>v!==''&&!isNaN(v);
+ g.slice(0,30).forEach((r,i)=>{const one=r.filter(map).length;if(one>best.score)best={score:one,i,skip:1,head:r.map(String)};
+  const low=g[i+1];/* a title line above the headings is not a heading row */if(!low||low.some(num)||r.filter(v=>v!=='').length<3||one<2)return;let up='';const head=Array.from({length:Math.max(r.length,low.length)},(_,c)=>{const u=String(r[c]??''),l=String(low[c]??'');if(u)up=u;if(!l)return u;const both=(up+' '+l).trim();return map(both)?both:map(l)?l:u||both});
+  const two=head.filter(map).length;if(two>best.score)best={score:two,i,skip:2,head}});
+ if(best.i===undefined)return null;const meta={},WANT=['Party Name','Buyer','Order No(Club)','Date','PI NO','Challan No',BO];
+ g.slice(0,best.i).forEach(r=>r.forEach((cell,c)=>{let [label,...rest]=String(cell).split(':'),v=rest.join(':').trim();const t=map(label.trim());if(!WANT.includes(t))return;if(!v){const next=r.slice(c+1).find(x=>x!==''&&String(x).trim()!==':');if(next!==undefined&&!map(String(next)))v=next instanceof Date?iso(next):String(next).replace(/^:\s*/,'').trim()}if(v)meta[t]??=v}));
+ return{head:best.head,meta,body:g.slice(best.i+best.skip).filter(r=>r.filter(v=>v!=='').length>1)}}
+/* when two headings mean the same column, the better one is read first */
+function rank(h){const x=k(h);if(/^total.*(rec|rcv|issue|deliv|return)/.test(x))return 4;return/^partyname$|^finish(ed)?gsm|^fin?gsm|^finish(ed)?dia|^fin?dia/.test(x)?3:/^(party|gsm|dia)/.test(x)?2:/grey|gray|billto|customer|supplier/.test(x)?0:1}
+const b64=f=>new Promise(ok=>{const r=new FileReader();r.onload=()=>ok(r.result.split(',')[1]);r.readAsDataURL(f)});
+async function shrink(f){const im=await createImageBitmap(f),z=Math.min(1,1600/Math.max(im.width,im.height)),c=document.createElement('canvas');c.width=im.width*z;c.height=im.height*z;c.getContext('2d').drawImage(im,0,0,c.width,c.height);return c.toDataURL('image/jpeg',.85).split(',')[1]}
+async function ai(file,text){let key=localStorage.getItem('KNITTING_ERP_CLAUDE_KEY')||setKey();if(!key)throw Error('This file needs AI. Add a Claude or Gemini API key.');
+ const p='Extract every data line of this knitting store document (English or Bangla). Return only compact JSON {"head":[column names],"rows":[[values in head order]]}. Include only columns that appear, using these names: '+COLS.filter(c=>!CALC.has(c)).join(', ')+', QTY (main quantity). Yarn Type means yarn quality such as '+QUAL.join(', ')+'; copy it as written. C/C Size is collar/cuff size. Any order, MASL No or ERP No goes to Order No(Club). On a Yarn Delivery Challan, Challan Date is Date, Buyer goes to Buyer, Order No to Order No(Club), Yarn to Yarn Count, Brand to Yarn Brand, Lots to Lot. Customer or supplier is Party Name; GSM means finished GSM; Dia means finished dia unless it is machine dia; repeat header details such as party and order on every row. On a booking sheet Grey Yarn Qnty (kg) is Order Qty, not the grey fabric or finished quantity. IMPORTANT RULES: If this is a supplier yarn delivery challan (e.g., "Yarn Delivery Challan" from a supplier like KAMAL YARN LIMITED), the supplier\'s delivery means OUR receipt. Map: Weight (Kg) → Total Yarn Received Qty (kg), Quantity (Bag) → Yarn Received/Deli Bag, Supplier company name → Yarn Brand, and set Type to "Yarn Received". From yarn description text like "34/1, 100% cotton combed knit yarn (white)", extract: Yarn Count (34/1), Composition (100% cotton), Yarn Type (Combed), Color (white). Never guess.'+(text?'\nDOCUMENT:\n'+text:'');
+ const img=file&&/^image\//.test(file.type),d=file&&(img?await shrink(file):await b64(file)),m=file&&(img?'image/jpeg':file.type||'application/pdf'),cl=key.startsWith('sk-ant-');msg('AI is reading...');
+ const res=await fetch(cl?'https://api.anthropic.com/v1/messages':'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent',{method:'POST',headers:cl?{'content-type':'application/json','x-api-key':key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'}:{'content-type':'application/json','x-goog-api-key':key},
+ body:JSON.stringify(cl?{model:'claude-haiku-5-5',max_tokens:32000,messages:[{role:'user',content:[...(d?[{type:m==='application/pdf'?'document':'image',source:{type:'base64',media_type:m,data:d}}]:[]),{type:'text',text:p}]}]}:{contents:[{parts:[...(d?[{inline_data:{mime_type:m,data:d}}]:[]),{text:p}]}],generationConfig:{responseMimeType:'application/json'}})});
+ const o=await res.json();if(!res.ok)throw Error(o.error?.message||res.status);if(o.stop_reason==='max_tokens'||o.candidates?.[0]?.finishReason==='MAX_TOKENS')throw Error('File too long for AI; split it');
+ const t=cl?o.content.map(c=>c.text||'').join(''):o.candidates[0].content.parts.map(x=>x.text||'').join('');const j=JSON.parse(t.slice(t.indexOf('{'),t.lastIndexOf('}')+1));return{head:j.head||[],body:j.rows||[]}}
+function setKey(){const v=(prompt('Claude (sk-ant-...) or Gemini API key:')||'').trim();if(v)localStorage.setItem('KNITTING_ERP_CLAUDE_KEY',v);return v}
+function parseSheet(buf){const o={type:'array',raw:true,dense:true,cellDates:true,cellFormula:true,sheetStubs:true,cellHTML:false,cellText:false},wb=XLSX.read(buf,{type:'array'}),names=wb.SheetNames;
+ const results=[];
+ for(const s of names){
+  if(wb.Workbook?.Sheets?.[names.indexOf(s)]?.Hidden)continue;
+  const ws=wb.Sheets[s];if(!ws)continue;const D=ws['!data']||ws,memo=new Map(),num=(r,c)=>{const x=D[r]&&D[r][c];if(!x)return 0;if(x.t!=='z'&&x.v!==undefined&&x.v!=='')return +x.v||0;if(!x.f)return 0;const key=r+','+c;if(memo.has(key))return memo.get(key);memo.set(key,0);
+   const e=x.f.replace(/\$?\b([A-Z]{1,3})\$?(\d+)\b/g,(m,a,b)=>'('+num(b-1,XLSX.utils.decode_col(a))+')').replace(/(\d+(\.\d+)?)%/g,'($1/100)').replace(/[+-]/g,' $& ');let v;if(/^[\d.+\-*\/() ]+$/.test(e)){try{v=+Function('return '+e)().toFixed(4)}catch(q){}}if(v!==undefined)memo.set(key,v);return v};
+  for(let r=0;r<D.length;r++)if(D[r])for(let c=0;c<D[r].length;c++){const x=D[r][c];if(x&&x.f&&(x.t==='z'||x.v===undefined||x.v==='')){const v=num(r,c);if(v!==undefined){x.v=v;x.t='n'}}}
+  const g=XLSX.utils.sheet_to_json(ws,{header:1,defval:'',blankrows:false});
+  if(g.length>0)results.push({sheet:s,g});
+ }
+ return{sheets:results,names:names.length}}
+let W;try{W=new Worker(URL.createObjectURL(new Blob([`importScripts('https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js');${parseSheet}onmessage=e=>{try{postMessage(parseSheet(e.data))}catch(x){postMessage({err:x.message})}}`],{type:'text/javascript'})))}catch(e){}
+const parse=buf=>new Promise((ok,no)=>{const main=()=>{try{ok(parseSheet(buf))}catch(x){no(x)}};if(!W)return main();W.onmessage=e=>e.data.err?no(Error(e.data.err)):ok(e.data);W.onerror=e=>{e.preventDefault();W=null;main()};W.postMessage(buf)});
+/* PDF: every page. Text PDFs are read here; scanned or unrecognised ones go to AI one page at a time */
+const PDFJS='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
+const script=u=>new Promise((ok,no)=>{const t=document.createElement('script');t.src=u;t.onload=ok;t.onerror=()=>no(Error('Could not load the PDF reader (internet needed)'));document.head.appendChild(t)});
+async function pdfLines(page){const items=(await page.getTextContent()).items.filter(i=>i.str.trim()).map(i=>({s:i.str,x:i.transform[4],y:i.transform[5],w:i.width,h:i.height||8})).sort((a,b)=>b.y-a.y||a.x-b.x),lines=[];
+ for(const i of items){let l=lines.find(l=>Math.abs(l.y-i.y)<i.h*.5);if(!l)lines.push(l={y:i.y,c:[]});l.c.push(i)}
+ return lines.map(l=>l.c.sort((a,b)=>a.x-b.x).reduce((o,i)=>{const p=o.at(-1);if(p&&i.x-p.x-p.w<i.h*.6){p.s+=(i.x-p.x-p.w>1?' ':'')+i.s;p.w=i.x+i.w-p.x}else o.push({...i});return o},[]))}
+function pdfGrid(pages){const g=[];let cols=null,head=null;
+ for(const lines of pages){const scores=lines.map(l=>l.filter(c=>map(c.s)).length),best=Math.max(0,...scores),h=scores.indexOf(best);
+  if(best>=3&&(!cols||lines[h].map(c=>c.s).join('|')!==head)){const c=lines[h];head=c.map(x=>x.s).join('|');cols=c.map((x,i)=>i<c.length-1?(x.x+x.w+c[i+1].x)/2:1e9)}
+  if(!cols)continue;
+  for(const l of lines){const text=l.map(c=>c.s).join('|');if(text===head){if(!g.some(r=>r.head))g.push(Object.assign(l.map(c=>c.s),{head:1}));continue}
+   if(!g.some(r=>r.head)){g.push(l.map(c=>c.s));continue}
+   const row=cols.map(()=>'');for(const c of l){const j=cols.findIndex(e=>c.x+c.w/2<e);row[j]=(row[j]+' '+c.s).trim()}
+   const filled=row.filter(Boolean),prev=g.at(-1);/* wrapped cell text belongs to the line above */
+   if(filled.length<3&&filled.every(v=>!/^[\d,.]+$/.test(v))&&prev&&!prev.head&&!/total|page/i.test(text))row.forEach((v,j)=>{if(v)prev[j]=((prev[j]||'')+' '+v).trim()});else if(!/^page\s*\d/i.test(text))g.push(row)}}
+ return g}
+/* Fabric & Yarn Booking sheet (ruled table with merged cells): read by the table's own lines */
+async function pdfRules(page){const L=await page.getOperatorList(),O=pdfjsLib.OPS,T=pdfjsLib.Util.transform,H=[],V=[];let m=[1,0,0,1,0,0];const st=[];
+ const P=(x,y)=>[m[0]*x+m[2]*y+m[4],m[1]*x+m[3]*y+m[5]];
+ const add=(a,b)=>{const[x1,y1]=a,[x2,y2]=b;if(Math.abs(y1-y2)<1.5&&Math.abs(x1-x2)>3)H.push({p:(y1+y2)/2,a:Math.min(x1,x2),b:Math.max(x1,x2)});else if(Math.abs(x1-x2)<1.5&&Math.abs(y1-y2)>3)V.push({p:(x1+x2)/2,a:Math.min(y1,y2),b:Math.max(y1,y2)})};
+ L.fnArray.forEach((f,i)=>{const a=L.argsArray[i];if(f===O.save)st.push(m);else if(f===O.restore)m=st.pop()||m;else if(f===O.transform)m=T(m,a);
+  else if(f===O.constructPath){const n=L.fnArray[i+1];if(n===O.clip||n===O.eoClip||n===O.endPath)return;const[ops,c]=a;let k=0,cur,start;
+   for(const o of ops){if(o===O.moveTo){cur=start=P(c[k],c[k+1]);k+=2}else if(o===O.lineTo){const q=P(c[k],c[k+1]);k+=2;add(cur,q);cur=q}else if(o===O.curveTo){k+=6}else if(o===O.curveTo2||o===O.curveTo3){k+=4}else if(o===O.closePath){if(cur&&start)add(cur,start)}
+    else if(o===O.rectangle){const[x,y,w,h]=c.slice(k,k+4);k+=4;const p=P(x,y),q=P(x+w,y+h);if(Math.abs(q[1]-p[1])<2)add(p,[q[0],p[1]]);else if(Math.abs(q[0]-p[0])<2)add(p,[p[0],q[1]]);else{add(p,[q[0],p[1]]);add([p[0],q[1]],q);add(p,[q[0],p[1]]);add([q[0],p[1]],q)}}}}});
+ return{H,V}}
+const BOOKHEAD=['Date','Party Name','Buyer','Order No(Club)','Yarn Count','Yarn Type','Composition','Certification','Shade','Fabrics Type','Color','GSM','Finished/Dia','Order Qty','Requisition Qty','Remarks','Type'];
+async function bookingPage(page){const t=(await page.getTextContent()).items.filter(i=>i.str.trim()).map(i=>({s:i.str.trim(),x:i.transform[4]+i.width/2,l:i.transform[4],y:i.transform[5]+(i.height||6)*.35}));
+ const all=t.map(i=>i.s).join(' ');if(!/Yarn\s*Booking/i.test(all)||!/Process/i.test(all))return null;
+ const{H,V}=await pdfRules(page),bp=t.find(i=>/^Body/i.test(i.s)),tot=t.filter(i=>/^TOTAL\s*=?/.test(i.s)).sort((a,b)=>b.y-a.y)[0];if(!bp||!tot)return null;
+ /* columns = vertical lines that pass through the heading row */
+ const xs=[];V.filter(v=>v.a<bp.y+2&&v.b>bp.y-2).map(v=>v.p).sort((a,b)=>a-b).forEach(x=>{if(!xs.length||x-xs.at(-1)>3)xs.push(x)});
+ const cell=(c,y)=>{const mid=(xs[c]+xs[c+1])/2,ys=H.filter(h=>h.a<=mid+1&&h.b>=mid-1).map(h=>h.p);return[Math.max(-1e9,...ys.filter(p=>p<y)),Math.min(1e9,...ys.filter(p=>p>y))]};
+ const text=(c,[lo,hi])=>t.filter(i=>i.x>xs[c]&&i.x<xs[c+1]&&i.y>lo&&i.y<hi).sort((a,b)=>Math.abs(a.y-b.y)<3?a.l-b.l:b.y-a.y).map(i=>i.s).join(' ').replace(/\s+/g,' ').trim();
+ const heads=xs.slice(0,-1).map((_,c)=>text(c,[bp.y-19,bp.y+19]).toLowerCase().replace(/[^a-z]/g,''));const col=re=>heads.findIndex(h=>re.test(h));
+ const C={part:col(/^bodypart/),fab:col(/^fabrictype/),comp:col(/^composition/),size:col(/^size/),color:col(/^color/),lab:col(/^labdip/),gsm:col(/gsm/),width:col(/width|^finishedwid|^finishedw/),dia:col(/cutable/),count:col(/^yarncount/),shade:col(/shade/),ytype:col(/^yarntype/),loss:col(/^processloss/),yarn:col(/^greyyarn/),grey:col(/^greyfabric/)};
+ if(C.loss<0||C.grey<0||C.yarn<0)return null;
+ const title=t.find(i=>/Studio|Apparels/i.test(i.s))?.s||'';
+ const left=re=>{const a=t.find(i=>re.test(i.s));return a?t.filter(i=>Math.abs(i.y-a.y)<3&&i.l>a.l&&i.l<a.l+260&&i!==a&&i.s!==':').map(i=>i.s.replace(/^:\s*/,'')).join(' ').trim():''};
+ const erp=t.filter(i=>/ERP-?\s*\d+/i.test(i.s)).map(i=>i.s.match(/ERP-?\s*\d+/gi).at(-1)).filter(e=>!/824$/.test(e)).pop()||'';
+ const date=t.filter(i=>/^\d{1,2}-[A-Z][a-z]{2}-\d\d$/.test(i.s)).sort((a,b)=>b.y-a.y)[0]?.s||'';
+ const style=left(/^Style/i),buyer=left(/^BUYER/i);
+ const anchors=t.filter(i=>i.x>xs[C.loss]&&i.x<xs[C.loss+1]&&i.y<bp.y&&i.y>tot.y+3&&/^\d+(\.\d+)?\s*%/.test(i.s)).sort((a,b)=>b.y-a.y);
+ const used=new Set(),rows=[],num=v=>{const m=String(v).replace(/,/g,'').match(/\d+(\.\d+)?/);return m?m[0]:''};
+ for(const a of anchors){const g=k=>C[k]<0?'':text(C[k],cell(C[k],a.y));
+  /* a merged quantity is posted once, on the first line it covers */
+  const once=k=>{if(C[k]<0)return'';const id=k+cell(C[k],a.y).map(Math.round);if(used.has(id))return'';used.add(id);return num(g(k))};
+  const gf=once('grey'),yt=g('ytype')||'',iso=date.replace(/^(\d+)-(\w+)-(\d+)$/,(_,d,m,y)=>`20${y}-${String('JanFebMarAprMayJunJulAugSepOctNovDec'.indexOf(m)/3+1).padStart(2,'0')}-${d.padStart(2,'0')}`);
+  const fabc=g('comp');
+  rows.push([iso,title,buyer,erp,g('count'),/comb/i.test(yt)?'Combed':/card/i.test(yt)?'Carded':/cvc/i.test(yt+fabc)?'CVC':'',yt||fabc,[/organic/i.test(yt+fabc)&&'Organic',/recycle/i.test(yt+fabc)&&'Recycled'].filter(Boolean).join(', '),g('shade'),g('fab'),g('color'),g('gsm'),g('width'),once('yarn'),'',
+   ['Style '+style,g('part'),gf&&'Grey fabric '+gf+' Kg','Fabric: '+fabc,g('dia')&&'Cuttable '+g('dia'),g('size')&&'Size '+g('size'),g('lab')&&'Lab dip '+g('lab'),
+    ...xs.slice(0,-1).map((_,c)=>{if(Object.values(C).includes(c))return'';const h=text(c,[bp.y-19,bp.y+19]).replace(/(\s+(\$[\d.,]+|\d[\d.,]*|N\/A))+$/,''),v=text(c,cell(c,a.y));return h&&v?h+': '+v:''})].filter(Boolean).join(' | '),'Booking'])}
+ /* a merged colour can sit below the group's first line */
+ for(let i=rows.length-2;i>=0;i--)if(!rows[i][10])rows[i][10]=rows[i+1][10];
+ const chart=yarnChart(t,H,V,tot,[title,buyer,erp,date,style]);
+ /* check against the sheet's own total */
+ const total=text(C.grey,cell(C.grey,tot.y));
+ return{erp,rows:rows.concat(chart),total:+num(total)||0,sum:rows.reduce((s,r)=>s+(+r[13]||0),0)}}
+/* the separate yarn booking chart under the fabric table (saved as Yarn Requisition, so Order Qty is not counted twice) */
+function yarnChart(t,H,V,tot,[title,buyer,erp,date,style]){const hc=t.find(i=>/^Yarn Price/i.test(i.s)&&i.y<tot.y);if(!hc)return[];
+ const xs=[];V.filter(v=>v.a<hc.y+2&&v.b>hc.y-2).map(v=>v.p).sort((a,b)=>a-b).forEach(x=>{if(!xs.length||x-xs.at(-1)>3)xs.push(x)});
+ const at=xs.findIndex((x,c)=>hc.x>x&&hc.x<xs[c+1]);if(at<1)return[];
+ const cell=(c,y)=>{const mid=(xs[c]+xs[c+1])/2,ys=H.filter(h=>h.a<=mid+1&&h.b>=mid-1).map(h=>h.p);return[Math.max(-1e9,...ys.filter(p=>p<y)),Math.min(1e9,...ys.filter(p=>p>y))]};
+ const text=(c,y)=>{if(c<0)return'';const[lo,hi]=cell(c,y);return t.filter(i=>i.x>xs[c]&&i.x<xs[c+1]&&i.y>lo&&i.y<hi).sort((a,b)=>Math.abs(a.y-b.y)<3?a.l-b.l:b.y-a.y).map(i=>i.s).join(' ').trim()};
+ const d=date.split('-'),iso=d.length===3?`20${d[2]}-${String('JanFebMarAprMayJunJulAugSepOctNovDec'.indexOf(d[1])/3+1).padStart(2,'0')}-${d[0].padStart(2,'0')}`:'',q=at-1;
+ return t.filter(i=>i.y<hc.y-4&&i.x>xs[q]&&i.x<xs[q+1]&&/\d[\d,]*\s*Kgs/i.test(i.s)).sort((a,b)=>b.y-a.y).filter(i=>![q-1,q-2].some(c=>/total/i.test(text(c,i.y)))).map(i=>{
+  const qual=text(q-1,i.y),comp=text(q-2,i.y),count=text(q-3,i.y);if(!qual&&!comp)return null;
+  return[iso,title,buyer,erp,count,/comb/i.test(qual)?'Combed':/card/i.test(qual)?'Carded':qual,comp,[/organic/i.test(comp)&&'Organic',/recycle/i.test(comp)&&'Recycled'].filter(Boolean).join(', '),'','','','','','',i.s.replace(/[^\d.]/g,''),'Style '+style+' | Yarn booking chart | Quality: '+qual,'Yarn Requisition']}).filter(Boolean)}
+async function readBooking(doc){const pages=[];for(let i=1;i<=doc.numPages;i++){msg(`Reading booking page ${i} of ${doc.numPages}...`);const p=await bookingPage(await doc.getPage(i));if(!p||!p.rows.length)return null;pages.push(p)}
+ return{head:BOOKHEAD,pages:doc.numPages,body:pages.flatMap(p=>p.rows),check:pages.map((p,i)=>({page:i+1,...p,rows:p.rows.length}))}}
+/* Yarn Delivery Challan Gatepass: header details plus one row per table line */
+async function challanPage(page){const t=(await page.getTextContent()).items.filter(i=>i.str.trim()).map(i=>({s:i.str.trim(),x:i.transform[4]+i.width/2,l:i.transform[4],y:i.transform[5]+(i.height||6)*.35}));
+ if(!t.some(i=>/Delivery\s*Challan/i.test(i.s)))return null;const hc=t.find(i=>/^Lots?$/i.test(i.s));if(!hc)return null;const{H,V}=await pdfRules(page);
+ const xs=[];V.filter(v=>v.a<hc.y+2&&v.b>hc.y-2).map(v=>v.p).sort((a,b)=>a-b).forEach(x=>{if(!xs.length||x-xs.at(-1)>3)xs.push(x)});if(xs.length<6)return null;
+ const cell=(c,y)=>{const mid=(xs[c]+xs[c+1])/2,ys=H.filter(h=>h.a<=mid+1&&h.b>=mid-1).map(h=>h.p);return[Math.max(-1e9,...ys.filter(p=>p<y)),Math.min(1e9,...ys.filter(p=>p>y))]};
+ const inCell=(c,[lo,hi])=>t.filter(i=>i.x>xs[c]&&i.x<xs[c+1]&&i.y>lo&&i.y<hi).sort((a,b)=>Math.abs(a.y-b.y)<3?a.l-b.l:b.y-a.y).map(i=>i.s).join(' ').replace(/\s+/g,' ').replace(/(-) (?=\S)/g,'$1').trim();
+ const heads=xs.slice(0,-1).map((_,c)=>inCell(c,cell(c,hc.y)).toLowerCase().replace(/[^a-z]/g,'')),col=re=>heads.findIndex(h=>re.test(h));
+ const C={bo:col(/^buyer/),prog:col(/^program/),dye:col(/^yarntype/),yarn:col(/^yarn$/),comp:col(/composition/),fab:col(/^fabrication/),brand:col(/^brand/),lot:col(/^lots?$/),shade:col(/shade|colou?r/),bag:col(/^bag/),qty:col(/qty/),rem:col(/^remarks/)};
+ if(C.qty<0||C.yarn<0)return null;
+ const lines=[];[...t].sort((a,b)=>b.y-a.y||a.l-b.l).forEach(i=>{const l=lines.find(l=>Math.abs(l.y-i.y)<3);l?l.i.push(i):lines.push({y:i.y,i:[i]})});
+ const text=lines.map(l=>l.i.sort((a,b)=>a.l-b.l).map(i=>i.s).join(' ')).join('\n');
+ const get=re=>(text.match(re)?.[1]||'').trim();
+ const party=get(/Party Name\s*:\s*(.*?)(?=\s+Challan No|$)/im),no=get(/Challan No\s*:\s*(\S+)/i),date=iso(get(/Challan Date\s*:\s*(\d{1,2}[-\s.\/]\w+[-\s.\/]\d{2,4})/i)),
+  purpose=get(/Issue Purpose\s*:\s*([A-Za-z &]+)/i),outside=/outbound|subcontract|outside/i.test(get(/Knitting Source\s*:\s*(.*)$/im)),type=outside?'Yarn Delivery (Outside)':'Yarn Issue (Inhouse)';
+ const tot=t.find(i=>/^TOTAL$/i.test(i.s)&&i.y<hc.y),num=v=>v.replace(/[^\d.]/g,'');
+ const rows=t.filter(i=>i.x>xs[C.qty]&&i.x<xs[C.qty+1]&&i.y<hc.y-4&&(!tot||i.y>tot.y+3)&&/^[\d,]+(\.\d+)?$/.test(i.s)).sort((a,b)=>b.y-a.y).map(a=>{const g=k=>C[k]<0?'':inCell(C[k],cell(C[k],a.y));
+  const[buyer,order]=splitBuyerOrder(g('bo')),yarn=g('yarn'),comp=g('comp'),counts=[...yarn.matchAll(new RegExp(CNT.source,'gi'))].map(m=>m[1]),qual=(yarn+' '+comp).match(/\b(combed|carded|cvc|cb|cd|kh)\b/i);
+  return[date,no,party,outside?party:'',buyer,order.replace(/\s*-\s*/g,'-'),g('prog'),counts.join(', ')||yarn.split('-')[0].trim(),qual?qual[1]:'',comp,g('brand'),g('lot'),g('shade'),purpose,g('bag'),num(a.s),[g('dye')&&'Yarn: '+g('dye'),g('fab')&&'Fabrication: '+g('fab'),g('rem')].filter(Boolean).join(' | '),type]});
+ const tl=tot?num(inCell(C.qty,cell(C.qty,tot.y))):'';
+ return{rows,no,type,sum:rows.reduce((s,r)=>s+(+r[15]||0),0),total:+tl||0}}
+async function readChallan(doc){const P=[];for(let i=1;i<=doc.numPages;i++){const p=await challanPage(await doc.getPage(i));if(!p||!p.rows.length)return null;P.push(p)}
+ return{head:['Date','Challan No','Party Name','Subcontract Knitting Party','Buyer','Order No(Club)','Program No','Yarn Count','Yarn Type','Composition','Yarn Brand','Lot','Shade','Received Or Delivery Category','Yarn Received/Deli Bag','Yarn Issue/Delivery','Remarks','Type'],
+  pages:doc.numPages,type:P[0].type,body:P.flatMap(p=>p.rows),check:P.map((p,i)=>({page:i+1,erp:'Challan '+p.no,sum:p.sum,total:p.total||p.sum}))}}
+async function readPdf(f){if(!window.pdfjsLib){await script(PDFJS+'pdf.min.js');pdfjsLib.GlobalWorkerOptions.workerSrc=PDFJS+'pdf.worker.min.js'}
+ const doc=await pdfjsLib.getDocument({data:await f.arrayBuffer()}).promise,N=doc.numPages,pages=[];
+ const ch=await readChallan(doc);if(ch){$('type').value=ch.type;return ch}
+ const bk=await readBooking(doc);if(bk){$('type').value='Booking';return bk}
+ for(let i=1;i<=N;i++){msg(`Reading PDF page ${i} of ${N}...`);pages.push(await pdfLines(await doc.getPage(i)))}
+ const scanned=pages.map(l=>l.flat().length<10);
+ if(!scanned.some(Boolean)){const x=grids(pdfGrid(pages));if(x&&x.body.length)return{...x,pages:N}}
+ const parts=[];let done=0,next=0;
+ const one=async i=>{if(!scanned[i])return ai(null,pages[i].map(l=>l.map(c=>c.s).join(' | ')).join('\n'));
+  const pg=await doc.getPage(i+1),v0=pg.getViewport({scale:1}),v=pg.getViewport({scale:1800/Math.max(v0.width,v0.height)}),c=document.createElement('canvas');c.width=v.width;c.height=v.height;await pg.render({canvasContext:c.getContext('2d'),viewport:v}).promise;
+  return ai(new File([await new Promise(ok=>c.toBlob(ok,'image/jpeg',.85))],'p.jpg',{type:'image/jpeg'}))};
+ await Promise.all([0,1,2].map(async()=>{while(next<N){const i=next++;try{parts[i]=await one(i)}catch(e){throw Error(`page ${i+1}: ${e.message}. Nothing was saved.`)}msg(`AI has read ${++done} of ${N} pages...`)}}));
+ const head=[...new Set(parts.flatMap(x=>x.head))];return{head,pages:N,body:parts.flatMap(x=>x.body.map(r=>head.map(h=>r[x.head.indexOf(h)]??'')))}}
+/* Excel booking: every visible sheet with a Fabric & Yarn Booking table; hidden (old) sheets are left out */
+function xlBooking(buf){const wb=XLSX.read(buf,{type:'array',cellDates:true});const rows=[],check=[],skipped=[];
+ wb.SheetNames.forEach((name,si)=>{const ws=wb.Sheets[name];if(!ws['!ref'])return;
+  const g=XLSX.utils.sheet_to_json(ws,{header:1,defval:'',range:0}),t=v=>v instanceof Date?iso(v):String(v??'').trim();
+  const hi=g.findIndex(r=>r.some(c=>/body\s*part|part in the garment/i.test(t(c)))&&r.some(c=>/grey\s*yarn/i.test(t(c))));if(hi<0)return;
+  if(wb.Workbook?.Sheets?.[si]?.Hidden){skipped.push(name);return}
+  const H=g[hi].map(c=>t(c).replace(/\s+/g,' ')),col=re=>H.findIndex(h=>re.test(h));
+  const C={part:col(/body\s*part|part in the/i),fab:col(/fabric\s*(type|const)/i),comp:col(/^composition/i),color:col(/^colou?r/i),gsm:col(/gsm/i),width:col(/finished?\s*width/i),count:col(/yarn\s*count/i),shade:col(/yarn\s*shade/i),ytype:col(/yarn\s*type/i),loss:col(/process\s*loss\s*\(/i),yarn:col(/grey\s*yarn/i)};
+  if(C.yarn<0||C.count<0)return;
+  /* merged text cells belong to every line they cover; merged quantities are counted once */
+  const M=ws['!merges']||[],at=(r,c)=>{if(c<0)return'';let v=g[r]?.[c];if(v===''||v==null){const m=M.find(m=>r>=m.s.r&&r<=m.e.r&&c>=m.s.c&&c<=m.e.c);if(m&&m.s.c===c)v=g[m.s.r][m.s.c]}return t(v)};
+  const num=v=>v===''||isNaN(v)?'':String(+(+v).toFixed(2));
+  const top=re=>{for(let r=0;r<hi;r++){const i=g[r].findIndex(c=>re.test(t(c)));if(i>=0){const v=g[r].slice(i+1).find(x=>t(x)!==''&&t(x)!==':');return t(v??'')}}return''};
+  const party=(g.slice(0,4).flat().map(t).find(v=>/studio|apparel|ltd/i.test(v))||'').split(/[\r\n]/)[0].trim(),order=top(/^(masl|erp)\s*no/i),buyer=top(/^buyer/i),style=top(/^style/i),date=iso(g.slice(0,hi).find(x=>x.some(c=>/^booking date/i.test(t(c))))?.find(c=>c instanceof Date)||'');
+  let sum=0,r=hi+1,lastPart='',lastFab='';
+  for(;r<g.length;r++){if(g[r].some(c=>/^(terms|grey yarn summary)/i.test(t(c))))break;
+   const q=g[r][C.yarn];if(q===''||isNaN(q)||!at(r,C.count))continue;
+   lastPart=at(r,C.part)||lastPart;lastFab=at(r,C.fab)||lastFab;const yt=at(r,C.ytype),comp=at(r,C.comp);sum+=+q;
+   const extra=H.map((h,c)=>{if(!h||Object.values(C).includes(c)&&c!==C.part)return'';let v=t(g[r][c]);if(v==='')v=at(r,c);if(v!==''&&!isNaN(v))v=num(v);return c===C.part?'':v?h+': '+v:''});
+   rows.push([date,party,buyer,order,at(r,C.count),/comb/i.test(yt)?'Combed':/card/i.test(yt)?'Carded':/cvc/i.test(yt)?'CVC':'',yt,[/organic/i.test(yt)&&'Organic',/\bbci\b/i.test(yt)&&'BCI',/recycle/i.test(yt)&&'Recycled'].filter(Boolean).join(', '),at(r,C.shade),lastFab,at(r,C.color),at(r,C.gsm),at(r,C.width),num(q),'',
+    ['Sheet '+name,'Style '+style,lastPart,comp&&'Fabric: '+comp,...extra].filter(Boolean).join(' | '),'Booking'])}
+  /* yarn booking chart of the same sheet */
+  let y=g.findIndex((x,i)=>i>=r&&x.some(c=>/^yarn count/i.test(t(c)))),chart=0;
+  if(y>=0){const h=g[y].map(t),cc=h.findIndex(v=>/^yarn count/i.test(v)),cp=h.findIndex(v=>/composition/i.test(v)),cq=h.findIndex(v=>/quality/i.test(v)),cy=h.findIndex(v=>/^yarn qty/i.test(v));
+   for(y++;y<g.length&&t(g[y][cc]);y++){const q=g[y][cy],ql=t(g[y][cq]),co=t(g[y][cp]);if(q===''||isNaN(q)||/total/i.test(ql+co))continue;chart+=+q;
+    rows.push([date,party,buyer,order,t(g[y][cc]),/comb/i.test(ql)?'Combed':/card/i.test(ql)?'Carded':ql,co,/organic/i.test(co)?'Organic':/bci/i.test(ql)?'BCI':'','','','','','','',num(q),'Sheet '+name+' | Style '+style+' | Yarn booking chart | Quality: '+ql,'Yarn Requisition'])}}
+  check.push({page:name,erp:order,sum:+sum.toFixed(2),total:+(chart||sum).toFixed(2)})});
+ return check.length?{head:BOOKHEAD,body:rows,check,skipped}:null}
+async function read(f){const t0=performance.now();msg('Reading '+f.name+'...');let out=[];
+ if(/\.pdf$/i.test(f.name)){out=[await readPdf(f)];f={name:`${f.name} (all ${out[0].pages} pages)`}}else if(/\.(png|jpe?g|webp)$/i.test(f.name))out=[await ai(f)];
+ else if(/\.docx$/i.test(f.name)){if(!window.mammoth)await new Promise((ok,no)=>{const s=document.createElement('script');s.src='https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.8.0/mammoth.browser.min.js';s.onload=ok;s.onerror=no;document.head.appendChild(s)});out=[await ai(null,(await mammoth.extractRawText({arrayBuffer:await f.arrayBuffer()})).value)]}
+ else if(/\.xl[a-z]+$/i.test(f.name)&&f.size<4e6&&(out=[xlBooking(await f.arrayBuffer())])[0]){$('type').value='Booking';f={name:`${f.name} (${out[0].check.length} booking sheets${out[0].skipped.length?`; ${out[0].skipped.length} hidden sheets left out`:''})`}}
+ else{const r=await parse(await f.arrayBuffer());
+  if(r.sheets&&r.sheets.length>0){
+   msg(`Found ${r.sheets.length} sheet(s). Reading all...`);
+   sheetResults=[];
+   for(const sh of r.sheets){if(!grids(sh.g))continue;
+    msg(`Reading sheet: ${sh.sheet}...`);
+    const x=grids(sh.g);
+    if(x&&x.body&&x.body.length){sheetResults.push({...x,sheetName:sh.sheet})}
+    else if(sh.g&&sh.g.length>0){const aiResult=await ai(null,sh.g.map(l=>l.join(',')).join('\n'));if(aiResult.head&&aiResult.body.length)sheetResults.push({...aiResult,sheetName:sh.sheet})}
+   }
+   if(!sheetResults.length){const sh=r.sheets[0],x=await ai(null,sh.g.map(l=>l.join(',')).join('\n'));if(!x.body.length)throw Error('No data found in any sheet');sheetResults=[{...x,sheetName:sh.sheet}]}
+   const main=sheetResults.findIndex(x=>x.sheetName==='In-House Bulk'||x.sheetName==='Database');
+   currentSheetIdx=main>=0?main:sheetResults.reduce((b,x,i)=>x.body.length>sheetResults[b].body.length?i:b,0);
+   out=[sheetResults[currentSheetIdx]];
+   f={name:f.name}
+  }else{out=[await ai(null,'')];sheetResults=[]}
+ }
+ preview(out[0],f.name);$('msg').textContent+=` Read in ${((performance.now()-t0)/1000).toFixed(1)} s.`}
+/* Yarn Count: Excel turns a typed 30/1 into a date; it may also sit inside a description */
+const CNT=/(?<![\d\/.-])((?:[4-9]|[1-9]\d)\s?\/\s?[1-4]|\d{2,3}\s?D(?:\/\d+)?|(?:[4-9]|[1-9]\d)\s?(?:'?s\b|Ne\b))(?![\d\/.-])/i;
+function yarnCount(o,r,head){const i=head.findIndex(h=>map(h)==='Yarn Count');if(i>=0&&r[i] instanceof Date){const d=iso(r[i]);o['Yarn Count']=+d.slice(8)+'/'+ +d.slice(5,7)}
+ if(o['Yarn Count'])return;const found=[];r.forEach((v,j)=>{if(typeof v!=='string'||/date|dia|gsm|order|masl|erp|challan|lot|size|remark|program|job|pi/i.test(head[j]||''))return;for(const m of v.matchAll(new RegExp(CNT.source,'gi')))if(!found.includes(m[1]))found.push(m[1])});
+ if(found.length)o['Yarn Count']=found.join(', ')}
+function route(o,r,head){yarnCount(o,r,head);const get=re=>{const i=head.findIndex(h=>re.test(k(h)));return i<0?'':String(r[i]??'')},bill=get(/^billtype$/),unit=get(/^(unit|uom)$/);
+ const C='Collar Delivery Qty in Pcs',U='Cuff Delivery Qty In Pcs',move=(a,b)=>{if(o[a]!=null){o[b]=String(n(o[b])+n(o[a]));delete o[a]}};
+ for(const c of SUMS)if(o[c]!=null&&n(o[c])===0)delete o[c];
+ if(/cuff/i.test(bill||o['Fabrics Type']||'')&&!/collar/i.test(bill||o['Fabrics Type']||''))move(C,U);
+ if(/pc|piece/i.test(unit))[DL,FR,OQ].forEach(c=>move(c,c===FR?'Collar/Cuff Rcvd Pcs':C));
+ head.forEach((h,i)=>{const t=map(h),v=r[i];if(v===''||v==null||!n(v))return;const side=/in\s*-?house/i.test(h)?'Inhouse':/outside|out side/i.test(h)?'Outside':'';
+  if(side&&(t===FR||t===DL))o['Received Or Delivery Category']??=side;if(t===RF||t===SP){const note=h+': '+v;if(!String(o.Remarks||'').includes(note))o.Remarks=[o.Remarks,note].filter(Boolean).join(' | ')}});
+ if(!bill)return;o['Received Or Delivery Category']??=bill;o.Type='Fabrics Delivery';
+ if(/yarn.*return/i.test(bill)){move(DL,SP);o.Type='Yarn Delivery (Outside)'}else if(/process.*loss/i.test(bill))move(DL,'Process Loss')}
+function preview({head,body,meta={},check},name){if($('type').value==='Booking'&&(/challan|delivery/i.test(name)||head.some(h=>/^challandate$|^buyer(and)?order/.test(k(h)))||meta[BO]))$('type').value='Yarn Issue (Inhouse)';const hasOQ=head.some(h=>!isGrey(h)&&map(h)===OQ);/* includes Grey Yarn Qnty *//* a real Order Qty column wins */
+ const sheetDropdown=sheetResults.length>1?`<select id="sheetSel" style="margin-left:10px"><option value="-1" ${currentSheetIdx===-1?'selected':''}>All Sheets Combined View (${sheetResults.length} sheets)</option>${sheetResults.map((s,i)=>`<option value="${i}" ${i===currentSheetIdx?'selected':''}>${esc(s.sheetName)} (${s.body.length} rows)</option>`).join('')}</select>`:'';
+ msg(`${name}: ${body.length} lines. Check the column mapping and the type, then Save.`);
+ $('view').innerHTML=`<div class="bar">Post as <b>${esc($('type').value)}</b>${sheetDropdown} <button id="save">Save to database</button><button id="cancel">Cancel</button></div><table><tr><th>Actions</th>`+head.map(h=>`<th>${esc(h)}<br><select><option value="">(skip)</option>${['Type','QTY','Buyer + Order No',...COLS].map(c=>`<option${!(hasOQ&&isGrey(h))&&(map(h)===c||h===c)?' selected':''}>${esc(c)}</option>`).join('')}</select></th>`).join('')+'</tr>'+body.slice(0,50).map((r,ri)=>'<tr><td><button data-pv-e="'+ri+'" title="Edit">✎</button> <button data-pv-d="'+ri+'" title="Delete">✕</button></td>'+head.map((_,i)=>`<td>${esc(r[i] instanceof Date?iso(r[i]):r[i])}</td>`).join('')+'</tr>').join('')+'</table>';
+ /* Sheet selector handler */
+ const sheetSel=$('sheetSel');if(sheetSel)sheetSel.onchange=e=>{const val=+e.target.value;currentSheetIdx=val;
+  if(val===-1){
+   /* All sheets combined view */
+   const headSet=new Set();sheetResults.forEach(s=>s.head.forEach(h=>headSet.add(h)));
+   const head=[...headSet,'Source Sheet'];const body=[];
+   sheetResults.forEach(s=>{s.body.forEach(row=>{const newRow=head.map((h,hi)=>hi===head.length-1?s.sheetName:(s.head.indexOf(h)>=0?row[s.head.indexOf(h)]:''));body.push(newRow)})});
+   preview({head,body,meta:{},check:null},'All Sheets Combined');
+  }else{const s=sheetResults[val];preview(s,s.sheetName)}
+ };
+ /* Preview row edit/delete handlers */
+ $('view').querySelectorAll('[data-pv-e]').forEach(btn=>btn.onclick=()=>{const ri=+btn.dataset.pvE,r=body[ri];const edited={};head.forEach((h,i)=>{const v=prompt('Edit '+h+':',r[i]??'');if(v!==null)edited[i]=v});Object.assign(r,edited);preview({head,body,meta,check},name)});
+ $('view').querySelectorAll('[data-pv-d]').forEach(btn=>btn.onclick=()=>{const ri=+btn.dataset.pvD;if(confirm('Delete this row from preview?')){body.splice(ri,1);preview({head,body,meta,check},name)}});
+ $('cancel').onclick=()=>{msg('');draw()};if(check){const bad=check.filter(c=>Math.abs(c.sum-c.total)>1);msg($('msg').textContent+` Total check: ${check.length-bad.length} of ${check.length} sheets/pages match.`+bad.map(c=>` ${c.page} (${c.erp}): read ${c.sum} Kg, sheet says ${c.total} Kg.`).join(''))}if(body.length>50)msg($('msg').textContent+` The preview shows the first 50 lines; Save stores all ${body.length}.`);if(![...$('view').querySelectorAll('table select')].some(x=>x.value==='Yarn Count'))msg($('msg').textContent+' No Yarn Count heading found: pick the column in its list, or the count is taken from the description text.');if(Object.keys(meta).length)msg($('msg').textContent+' From the top of the sheet: '+Object.entries(meta).map(e=>e.join(' = ')).join(', ')+'.');
+ $('save').onclick=async()=>{const m=[...$('view').querySelectorAll('table select')].map(s=>s.value),sig=r=>JSON.stringify(['Type',...COLS.filter(c=>!CALC.has(c))].map(c=>String(r[c]??''))),seen=new Set(data.map(sig)),add=[];let dup=0;
+  body.forEach(r=>{if(r.some(v=>/^(grand|sub)?\s*total\s*[:=]?$/i.test(String(v).trim())))return;const o={Type:$('type').value};const got={};head.map((_,i)=>i).sort((a,b)=>rank(head[b])-rank(head[a])).forEach(i=>{const c=m[i];let v=r[i];if(!c||v===''||v==null)return;if(/Date$/.test(c))v=iso(v);if(c===BO){const[b,no]=splitBuyerOrder(v);if(b)o.Buyer??=b;if(no)o['Order No(Club)']??=no;return}
+   if(c==='Yarn Count'&&/^(yarn|yarndescription|yarndetails|descriptionofyarn|yarnname|nameofyarn|itemofyarn|yarncountandtype)$/.test(k(head[i]))&&!(v instanceof Date)){const f=[...String(v).matchAll(new RegExp(CNT.source,'gi'))].map(a=>a[1]);if(f.length){if(String(v).trim()!==f[0])o.Composition??=String(v).trim();v=f.join(', ')}}
+   if(c==='Type'){if(TYPES[v])o.Type=v;return}if(o[c]==null){o[c]=String(v);got[c]={v:[n(v)],total:/^total/.test(k(head[i]))}}else if(SUMS.includes(c)&&got[c]&&!got[c].total&&!got[c].v.includes(n(v))){got[c].v.push(n(v));o[c]=String(n(o[c])+n(v))}});
+   if(o.QTY){o[TYPES[o.Type]]??=o.QTY;delete o.QTY}for(const c in meta)if(c!==BO)o[c]??=/Date$/.test(c)?iso(meta[c]):meta[c];if(meta[BO]){const[b,no]=splitBuyerOrder(meta[BO]);if(b)o.Buyer??=b;if(no)o['Order No(Club)']??=no}route(o,r,head);if(Object.keys(o).length<3)return;quality(o);seen.has(sig(o))?dup++:add.push(o)});
+  msg('Saving...');await tx(s=>add.forEach(o=>{const q=s.add(o);q.onsuccess=()=>o.id=q.result}));for(const o of add)data.push(o);recalc();msg(`${add.length} rows saved, ${dup} already in database (skipped).`)}}
+$('type').innerHTML=Object.keys(TYPES).map(t=>`<option>${t}</option>`).join('');$('ft').innerHTML='<option value="">All types</option>'+$('type').innerHTML;
+$('add').onclick=()=>form();$('file').onchange=e=>{const f=e.target.files[0];e.target.value='';f&&read(f).catch(x=>msg('Error: '+x.message))};
+document.ondragover=e=>e.preventDefault();document.ondrop=e=>{e.preventDefault();const f=e.dataTransfer.files[0];f&&read(f).catch(x=>msg('Error: '+x.message))};
+let tm;$('q').oninput=()=>{clearTimeout(tm);tm=setTimeout(()=>{page=0;draw()},250)};$('ft').onchange=()=>{page=0;draw()};$('prev').onclick=()=>{page--;draw()};$('next').onclick=()=>{page++;draw()};$('key').onclick=setKey;$('wipe').onclick=async()=>{if(confirm(`Delete all ${data.length} saved rows? Download Excel first if you need them.`)){await tx(s=>s.clear());await load();msg('All rows deleted')}};
+$('view').onclick=async e=>{const fc=e.target.closest('[data-fc]');if(fc){showFilterPopup(fc,fc.dataset.fc);return}const b=e.target.dataset;/* click a Yarn Count cell to type it, line by line */
+ const td=e.target.closest('tbody td, tr td'),id=td?.parentNode.querySelector('[data-e]')?.dataset.e;
+ if(id&&[...$('view').querySelectorAll('th .colname')][td.cellIndex-1]?.textContent==='Yarn Count'){const r=data.find(x=>x.id==id),v=prompt(`Yarn Count for ${r['Order No(Club)']||''} ${r.Color||''} | ${(r.Remarks||'').split('|')[1]||''}`,r['Yarn Count']||'');if(v!==null){r['Yarn Count']=v.trim();await tx(s=>s.put(r));recalc()}return}if(b.e)form(data.find(r=>r.id==b.e));if(b.d&&confirm('Delete this row?')){await tx(s=>s.delete(+b.d));await load()}};
+$('xl').onclick=()=>{const H=['Type',...COLS],all=[...calc].sort((a,b)=>String(a.Date||'').localeCompare(String(b.Date||''))||a.id-b.id),T=totals(all),end=all.length+1;
+const ws=XLSX.utils.aoa_to_sheet([H,...all.map(r=>H.map(c=>{const v=r[c]??'';return /^-?\d+(\.\d+)?$/.test(v)&&!/No|Lot|Order$|Count|Month|Year|Size/.test(c)||SUMS.includes(c)&&v!==''?n(v):v})),H.map((c,i)=>i?T[c]??'':'TOTAL')]);
+if(all.length)H.forEach((c,i)=>{if(SUMS.includes(c)){const L=XLSX.utils.encode_col(i);ws[L+(end+1)]={t:'n',v:T[c],f:`SUBTOTAL(9,${L}2:${L}${end})`}}});
+ws['!autofilter']={ref:'A1:'+XLSX.utils.encode_col(H.length-1)+end};ws['!cols']=H.map(()=>({wch:16}));const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'Database');XLSX.writeFile(wb,'Knitting_Database_'+new Date().toLocaleDateString('en-CA')+'.xlsx')};
+idb().then(d=>{db=d;return load()}).catch(e=>msg('Database could not open: '+e.message));
+</script></body></html>
+
